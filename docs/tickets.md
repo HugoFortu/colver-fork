@@ -39,12 +39,17 @@ Lot 9  Classique      CLA-01 → CLA-02 ; CLA-03 ; CLA-04
 Transverse            X-01 (CFN v2)            P1 : ML-01 → ML-02 → ML-03
 ```
 
-**Ordre recommandé, différent du cahier v0.3.** Le cahier place TA/SA (EXT-01) avant le score et la
-générale (EXT-02). Je propose de faire d'abord la **coinche maison en couleur** (lots 2–3) : c'est la
+**Ordre validé par le propriétaire le 21 décembre 2026 (cahier §12 mis à jour).** D'abord la
+**coinche maison en couleur** (lots 2–3) : c'est la
 variante la plus jouée, elle pose la politique de score et la légalité par profil dont toutes les
 autres extensions ont besoin, et elle donne au plus tôt un profil maison jouable de bout en bout.
 TA/SA est l'extension la plus invasive pour le solveur ; elle passe ensuite, avec la générale,
 derrière un schéma d'actions défini une seule fois (ACT-01).
+
+**Toutes les variantes dès la fondation.** Les tickets de fondation (RUL-01, RUL-02, ACT-01) conçoivent
+leurs types pour toutes les variantes P0 (TA/SA, générale, annonces, contrée, classique), même si seul
+`upstream_legacy` est accepté au départ. Une extension ajoute une politique, ses valeurs et ses tests ;
+elle ne refond pas les types.
 
 ---
 
@@ -146,7 +151,7 @@ deux threads sont plus rapides qu'en série.
 `house_contree`, `house_classic`, `house_classic_announcements` (rejetés tant que non implémentés) ;
 sérialisation canonique et empreinte. Dans `GameState`, seulement un identifiant compact (1–2 octets)
 vers une table statique, pour rester sous 96 octets et compatible avec la copie brute de `colver-py`.  
-**Acceptation** : corpus T-004 identique ; benchmark à ±3 % ; combinaison non prévue rejetée avec erreur explicite.  
+**Acceptation** : corpus T-004 identique ; benchmark sans régression au-delà du bruit mesuré (plusieurs passes, voir audit) ; combinaison non prévue rejetée avec erreur explicite.  
 **Tests** : validation des profils ; stabilité de l'empreinte ; assert de taille de `GameState`.
 
 ### RUL-02 · Politique de score et `ScoreBreakdown` — M
@@ -171,7 +176,7 @@ dernière donne en maison ; suppression du biais N-S pour les profils maison.
 **Dépend de** : RUL-01.  
 Mémoriser le gagnant de chaque pli (2 bits × 8 plis suffisent) pour détecter capot d'équipe et
 générale individuelle, y compris celle du partenaire.  
-**Acceptation** : T06 ; taille de `GameState` toujours ≤ 96 octets ; benchmark à ±3 %.  
+**Acceptation** : T06 ; taille de `GameState` toujours ≤ 96 octets ; benchmark sans régression au-delà du bruit mesuré.  
 **Tests** : 8 plis répartis dans un camp = capot sans générale ; 8 plis d'un joueur = générale détectée.
 
 ---
