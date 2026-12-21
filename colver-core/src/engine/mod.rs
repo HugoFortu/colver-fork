@@ -6,3 +6,4 @@ pub mod play;
 pub mod scoring;
 pub mod game;
 pub mod cfn;
+pub mod match_end;
