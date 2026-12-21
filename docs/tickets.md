@@ -59,7 +59,7 @@ Corriger `docs/audit-technique.md` selon `analyse-ecarts-regles-maison.md` §5 e
 
 ### T-002 · CI active sur le fork — S
 **Dépend de** : rien.  
-Adapter `.github/workflows/ci-public.yml` (garde `github.repository`) pour exécuter sur ce dépôt
+Adapter `.github/workflows/ci-public.yml`, renommé `ci.yml` (garde `github.repository`), pour exécuter sur ce dépôt
 `cargo check --workspace`, `cargo test -p colver-core` et la construction de la roue. Désactiver
 `publish.yml` sur le fork (pas de publication PyPI sous le nom `colver`).  
 **Acceptation** : CI verte sur une PR de test ; aucune publication possible.  

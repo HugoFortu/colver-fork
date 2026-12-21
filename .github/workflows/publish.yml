@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# colver-fork : ce workflow reste volontairement inerte. La garde `Avo-k/colver`
+# ci-dessous neutralise toute la chaîne ici, et le fork ne doit jamais publier sur
+# PyPI sous le nom `colver`, qui appartient à upstream (ticket T-002).
+#
 # Ce fichier vit dans les deux dépôts — il part dans le miroir public, qui est
 # celui où la publication PyPI est configurée (trusted publishing lie l'identité
 # OIDC au dépôt `Avo-k/colver`). La garde ci-dessous fait que taguer dans le lab

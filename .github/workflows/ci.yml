@@ -1,18 +1,13 @@
-name: CI (miroir public)
+name: CI
 
-# La CI du dépôt de référence (`ci.yml`) tourne sur le runner auto-hébergé
-# `moxxi` et lance la suite web (`tests/`). Ni l'un ni l'autre n'existe pour le
-# miroir : le runner n'y est pas déclaré, et `tests/` n'y est pas publié. D'où
-# deux fichiers plutôt qu'un — `export_public.sh` retire `ci.yml` du miroir, et
-# celui-ci ne s'exécute QUE dans le miroir.
+# CI de colver-fork. Elle vérifie le moteur et ses liaisons sur les runners GitHub
+# (gratuits pour un dépôt public) : compilation du workspace, compilation de la
+# bibliothèque sans feature, tests du noyau, construction de la roue Python.
 #
-# La garde `github.repository` est ce qui évite de payer deux fois : sans elle,
-# ce fichier tournerait aussi dans le lab, sur des runners GitHub facturés, pour
-# refaire ce que le runner auto-hébergé vient de faire gratuitement.
-#
-# Ce qu'il couvre : le moteur et ses liaisons, c'est-à-dire tout ce que le
-# miroir contient. Les tests du moteur sont en ligne dans `colver-core/src`, ils
-# partent donc avec le code — c'est la suite web, et elle seule, qui reste privée.
+# Historique : ce fichier vient du miroir public d'upstream (`ci-public.yml`), où
+# chaque job était gardé par `github.repository == 'Avo-k/colver'` et ne tournait
+# donc jamais ici. Les gardes ont été retirées (ticket T-002) : ce fichier
+# appartient désormais au fork.
 
 on:
   push:
@@ -24,13 +19,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-public-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   rust:
     name: Rust — check & tests
-    if: github.repository == 'Avo-k/colver'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +41,6 @@ jobs:
 
   wheel:
     name: La roue se construit, et sans le site
-    if: github.repository == 'Avo-k/colver'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

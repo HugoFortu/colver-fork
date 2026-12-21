@@ -25,7 +25,8 @@ relatives à `colver-core/src/`.
    release. `Env.step` côté Python ne vérifie rien non plus, et `step` sur une donne terminée fait
    `panic!`. Une action illégale corrompt donc l'état. La couche session devra porter toute la
    validation (T12).
-3. **La CI ne tourne pas sur le fork.** Tous les jobs de `.github/workflows/ci-public.yml` et
+3. **La CI ne tournait pas sur le fork** (corrigé par T-002 : gardes retirées, fichier renommé
+   `.github/workflows/ci.yml`). Tous les jobs de `.github/workflows/ci-public.yml` et
    `publish.yml` sont gardés par `if: github.repository == 'Avo-k/colver'`.
 4. **`cargo check -p colver-core --no-default-features` échouait** (vérifié) : `suit_perm.rs`
    l. 518, 539, 565, 579 utilisaient `rand::Rng` hors feature `rand`. Corrigé par T-003 pour la
