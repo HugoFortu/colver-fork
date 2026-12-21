@@ -42,7 +42,7 @@ Transverse            X-01 (CFN v2)            P1 : ML-01 → ML-02 → ML-03
 **Ordre recommandé, différent du cahier v0.3.** Le cahier place TA/SA (EXT-01) avant le score et la
 générale (EXT-02). Je propose de faire d'abord la **coinche maison en couleur** (lots 2–3) : c'est la
 variante la plus jouée, elle pose la politique de score et la légalité par profil dont toutes les
-autres extensions ont besoin, et elle donne un profil maison jouable de bout en bout dès fin février.
+autres extensions ont besoin, et elle donne au plus tôt un profil maison jouable de bout en bout.
 TA/SA est l'extension la plus invasive pour le solveur ; elle passe ensuite, avec la générale,
 derrière un schéma d'actions défini une seule fois (ACT-01).
 
@@ -427,16 +427,10 @@ format ; lire sans changement les CFN v1.
 | X-01 CFN v2 | ~10 h |
 | **Total moteur et session, hors backend, mobile et P1** | **~435 h** |
 
-Le cahier v0.3 retient un budget de référence de 227 h **pour tout le projet**, backend et mobile
-compris. Même avec une marge d'erreur de 50 % sur ces estimations, le P0 complet ne tient pas au
-15 avril à 14–15 h par semaine. Options à présenter au propriétaire :
+Ces chiffres sont des ordres de grandeur, probablement pessimistes. Le cahier v0.3 retenait un
+budget de référence de 227 h pour une échéance au 15 avril 2027.
 
-1. **Tout garder, décaler la date** : avec environ 150 h de backend et de mobile en plus,
-   ~585 h ≈ 40 semaines, soit l'automne 2027.
-2. **Garder la date, livrer par paliers** : au 15 avril, `house_coinche` en couleur avec générale et
-   annonces (lots 0 à 5 et 7, environ 310 h moteur), puis TA/SA, contrée et classique au printemps.
-3. **Garder toutes les variantes, réduire la force des bots** : bots de recherche seulement en
-   couleur, bots heuristiques en TA/SA, générale et classique au départ. Retire environ 100 h
-   (GEN-03, TRU-05, une partie d'ANN-05 et de CLA-03) sans toucher aux règles.
-
-Les options 2 et 3 se combinent.
+**Décision du propriétaire (21 décembre 2026)** : projet personnel, le périmètre complet est conservé
+et prime sur la date. Aucune variante ni aucune force de bot n'est réduite pour tenir un calendrier ;
+le temps réellement passé se constate au fil des lots. Ne pas reproposer d'arbitrage de périmètre au
+motif d'un dépassement de charge.

@@ -1,7 +1,7 @@
 # Cahier des charges technique — Belote & Coinche
 
 **Version :** 0.3 — profils maison arbitrés, livraison progressive ; points résiduels ouverts  
-**Échéance MVP :** 15 avril 2027  
+**Échéance MVP :** 15 avril 2027, indicative : projet personnel, le périmètre prime sur la date (§12)  
 **Public :** développeur du projet et assistants de développement (Codex, Claude Code)  
 **Périmètre :** moteur Rust en priorité, entraînement des agents, contrats d'intégration et architecture cible de l'application.
 
@@ -409,6 +409,8 @@ Budget de cadrage (non devis ni tarifs garantis) : ~10–20 EUR/mois pour héber
 
 Échéance 15 avril 2027, environ 16 semaines. Charge historique 227 h (~14–15 h/semaine) = budget de référence et non estimation validée ; la totalité du P0 est ambitieuse. Le propriétaire confirme toutes les variantes P0. Ne pas en retirer une sans arbitrage explicite ; entraîner des réseaux neuronaux n'est plus un critère bloquant. Réévaluer le budget après la tranche verticale puis après chaque extension. Une seule extension de règles active à la fois, chaque lot terminé par tests, revue et intégration.
 
+**Décision du propriétaire (21 décembre 2026).** C'est un projet personnel : le périmètre complet est conservé et prime sur la date. Le 15 avril et les jalons ci-dessous sont indicatifs ; un dépassement de charge ou de date ne déclenche pas d'arbitrage de périmètre. Les estimations des tickets sont des ordres de grandeur, probablement pessimistes ; le temps réellement passé se constate au fil des lots.
+
 | Lot | Période cible | Critère de sortie |
 |---|---|---|
 | ENG-00 | 21 déc.–3 janv. | Audit versionné, baseline, build CPU, arbitrages ARB-01–ARB-13 résolus ; définir les limites du fork |
@@ -419,7 +421,7 @@ Budget de cadrage (non devis ni tarifs garantis) : ~10–20 EUR/mois pour héber
 | EXT-04 | 22–28 mars | Prise/distribution classique et intégration ; préparation anticipée si les lots précédents le permettent |
 | Stabilisation | 29 mars–15 avril | Partie complète pour chaque P0, tests avec amis, charge, reprise, score, APK installé, gel des fonctionnalités |
 
-Les dates sont des cibles, pas des garanties. Jalons : 7 février tranche verticale incontournable ; 7 mars revue des variantes et effort restant ; 21 mars décision explicite sur tout retard touchant la classique ou un autre P0 ; 28 mars gel des fonctionnalités. Ne pas repousser implicitement un P0 ; si charge excède budget, présenter au propriétaire les options (temps supplémentaire, périmètre, date). Réduire d'abord la sophistication AI/P1, ne pas rogner sécurité, légalité, score, reconnexion. L'entraînement neuronal P1 commence après gel des règles et évaluation des bots (possible après avril). Hors connexion P2 après MVP ; maintenir les frontières portables dès le premier lot.
+Les dates sont des cibles, pas des garanties. Jalons : 7 février tranche verticale incontournable ; 7 mars revue des variantes et effort restant ; 21 mars décision explicite sur tout retard touchant la classique ou un autre P0 ; 28 mars gel des fonctionnalités. Ne pas repousser implicitement un P0 ; un dépassement de charge ou de date ne remet pas en cause le périmètre (décision ci-dessus). Réduire d'abord la sophistication AI/P1, ne pas rogner sécurité, légalité, score, reconnexion. L'entraînement neuronal P1 commence après gel des règles et évaluation des bots (possible après avril). Hors connexion P2 après MVP ; maintenir les frontières portables dès le premier lot.
 
 Critère produit de succès : quatre amis terminent une partie privée à 1000 points sur Android, sans incident bloquant, score cohérent sur les quatre écrans ; tester aussi une partie à un humain + trois bots et chaque variante P0. Une variante partiellement implémentée ne compte pas comme livrée.
 
