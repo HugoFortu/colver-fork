@@ -166,7 +166,7 @@ Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directem
 | ARB-10 | La générale ne se coinche pas et ne se surcoinche pas. | Propriétaire |
 | ARB-11 | La générale clôt immédiatement les enchères. | Propriétaire |
 | ARB-12 | Aucun plafond de score par donne. | Propriétaire |
-| ARB-13 | Fork assumé : branche maison durable, correctifs upstream repris au cas par cas. | Propriétaire |
+| ARB-13 | Fork assumé : `master` est la ligne principale du fork et conserve l'historique upstream ; travail sur branches thématiques fusionnées par PR ; correctifs upstream repris au cas par cas. | Propriétaire |
 
 ### 9.1 Fixtures complémentaires issues de ces arbitrages
 

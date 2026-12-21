@@ -423,7 +423,7 @@ Les dates sont des cibles, pas des garanties. Jalons : 7 février tranche vertic
 
 Critère produit de succès : quatre amis terminent une partie privée à 1000 points sur Android, sans incident bloquant, score cohérent sur les quatre écrans ; tester aussi une partie à un humain + trois bots et chaque variante P0. Une variante partiellement implémentée ne compte pas comme livrée.
 
-Fork : recommandation de conserver l'historique upstream et de travailler sur une branche maison durable ; sélectionner au cas par cas les correctifs upstream plutôt que promettre des merges automatiques après divergence. Stratégie confirmée par le propriétaire le 21 décembre 2026 (ARB-13). Backend FastAPI maintenu comme proposition cohérente avec l'expérience Python du propriétaire ; mesurer libération du GIL et p95 des workers. Alternatives Rust serveur (axum) seulement après mesure et décision, pas une migration simultanée.
+Fork : `master` est la ligne principale du fork et conserve l'historique upstream ; le travail se fait sur des branches thématiques (par exemple `docs/…`, `feat/…`, `fix/…`) fusionnées dans `master` par PR ; les correctifs upstream sont repris au cas par cas plutôt que par des merges automatiques après divergence. Stratégie confirmée par le propriétaire le 21 décembre 2026 (ARB-13). Backend FastAPI maintenu comme proposition cohérente avec l'expérience Python du propriétaire ; mesurer libération du GIL et p95 des workers. Alternatives Rust serveur (axum) seulement après mesure et décision, pas une migration simultanée.
 
 ### 12.1 Procédure de travail avec Codex / Claude Code
 
