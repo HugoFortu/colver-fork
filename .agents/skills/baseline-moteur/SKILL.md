@@ -40,8 +40,11 @@ Ne pas utiliser `cargo build -p colver-py` (échec d'édition de liens sur macOS
 ## Comparaison upstream_legacy
 
 Après tout changement de règle, la suite existante doit donner le **même nombre** de tests passés
-(plus les nouveaux) et aucun attendu modifié. Pour un corpus de donnes seedées, comparer les scores
-donne par donne : toute différence sous `upstream_legacy` est un bug tant qu'elle n'est pas justifiée.
+(plus les nouveaux) et aucun attendu modifié. Le test `legacy_corpus`
+(`cargo test -p colver-core --test legacy_corpus`) rejoue 1 312 donnes et solutions DD seedées et
+compare chaque ligne à `colver-core/tests/fixtures/legacy_corpus.txt` : enchères, masques légaux
+(empreinte), plis, belote, score de donne. Toute différence sous `upstream_legacy` est un bug tant
+qu'elle n'est pas justifiée ; ne régénérer (`COLVER_REGEN_LEGACY_CORPUS=1`) qu'avec cette justification.
 
 ## Sortie
 

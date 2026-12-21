@@ -45,7 +45,7 @@ description: Procédure pour implémenter ou modifier une règle de jeu (légali
 
 ## Vérifier et rendre compte
 
-1. `cargo test -p colver-core` complet : les tests `upstream_legacy` existants passent sans
+1. `cargo test -p colver-core` complet, qui inclut le corpus `legacy_corpus` : les tests `upstream_legacy` existants passent sans
    changement d'attendu.
 2. Si `play.rs`, `state.rs` ou `search/` ont changé : `cargo run -p colver-core --bin bench --release`
    et comparaison avec la baseline.

@@ -29,9 +29,10 @@ En cas de contradiction entre ces documents, ou entre un document et le code : *
    cohérence interne du règlement maison, (2) la règle la plus commune d'après `docs/rules-survey/`,
    (3) les règles de Belote.com. Écrire la règle retenue et sa source dans `house-rules.md` (§9), et la
    signaler dans le compte rendu. Si même cette politique ne permet pas de conclure, s'arrêter et demander.
-2. **`upstream_legacy` reste bit-identique.** Les tests existants de `colver-core` constituent sa suite
-   de non-régression. Modifier la valeur attendue d'un test existant exige une justification écrite
-   dans le compte rendu (bug distinct, référence).
+2. **`upstream_legacy` reste bit-identique.** Les tests existants de `colver-core` et le corpus
+   `colver-core/tests/fixtures/legacy_corpus.txt` (test `legacy_corpus`) constituent sa suite de
+   non-régression. Modifier la valeur attendue d'un test existant, ou régénérer le corpus, exige une
+   justification écrite dans le compte rendu (bug distinct, référence).
 3. **Un ticket à la fois**, le plus petit changement testable, sans réécriture opportuniste ni
    déplacement de modules upstream « pour faire propre ».
 4. **Fixture d'abord** pour toute règle de légalité, d'enchère, d'annonce ou de score : écrire le test
@@ -57,8 +58,10 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | But | Commande | Remarques |
 |---|---|---|
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
-| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 382 passés, 52 ignorés |
+| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 383 passés, 53 ignorés (dont un doctest), corpus compris |
 | Test ciblé | `cargo test -p colver-core <filtre>` | à préférer pendant le développement |
+| Corpus `upstream_legacy` | `cargo test -p colver-core --test legacy_corpus` | ~5 s ; 1 000 donnes aléatoires, 300 heuristiques, 12 solveur DD |
+| Régénérer le corpus | `COLVER_REGEN_LEGACY_CORPUS=1 cargo test -p colver-core --test legacy_corpus` | **seulement** si le changement sous `upstream_legacy` est voulu et justifié |
 | Benchmark | `cargo run -p colver-core --bin bench --release` | à lancer si `GameState`, `play` ou `search` change |
 | Bindings Python | `python3.13 -m venv .venv && .venv/bin/pip install -e .` | via Maturin ; Python ≥ 3.10 |
 | À éviter | `cargo build -p colver-py` | échoue à l'édition de liens sur macOS ; passer par Maturin |
