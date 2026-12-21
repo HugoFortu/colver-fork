@@ -4,6 +4,11 @@
 //! (via PyO3) et le futur module natif mobile l'utilisent, et aucun des deux ne
 //! réimplémente une règle.
 //!
+//! [`Match`] (SES-02) est la partie validée : création à partir d'une graine,
+//! actions légales, application d'une action avec révision attendue,
+//! enchaînement des donnes et fin de match. Toute action est vérifiée avant de
+//! toucher l'état.
+//!
 //! SES-01 pose le vocabulaire du schéma JSON versionné ([`SCHEMA_VERSION`]) :
 //! cartes (`"JH"`), sièges (`"south"`), équipes (`"ns"`), phases, actions
 //! (`{"type":"play_card","card":"JH"}`) et codes d'erreur stables. Les exemples de
@@ -19,9 +24,12 @@
 
 mod error;
 pub mod legacy;
+mod rng;
+mod session;
 mod types;
 
 pub use error::{ErrorCode, SessionError};
+pub use session::{DealResult, Match, UPSTREAM_LEGACY};
 pub use types::{Action, Card, Contract, ParseCardError, Phase, Rank, Seat, Suit, Team, Trump};
 
 /// Version du schéma JSON partagé avec `belote-app`.

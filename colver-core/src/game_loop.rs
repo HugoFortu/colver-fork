@@ -18,7 +18,8 @@ use crate::state::{GameState, Phase};
 pub type DealScore = [i32; 2];
 
 /// First team to this many cumulative points wins a match.
-pub const MATCH_TARGET: i32 = 2000;
+pub use crate::match_end::MATCH_TARGET;
+use crate::match_end::match_winner;
 
 /// Play one deal to completion, from a state that has just been dealt.
 ///
@@ -147,17 +148,7 @@ pub fn play_match(
 
     let (ns, ew) = (ctx.scores[0], ctx.scores[1]);
     // Both teams can cross the line on the same deal; the higher total wins.
-    let winner = if ns >= MATCH_TARGET && ew >= MATCH_TARGET {
-        if ns >= ew {
-            0
-        } else {
-            1
-        }
-    } else if ns >= MATCH_TARGET {
-        0
-    } else {
-        1
-    };
+    let winner = match_winner([ns, ew]).expect("loop exits only once a team reaches the target");
     Ok(MatchResult { winner, ns_final: ns, ew_final: ew, deals, deal_wins, deal_draws,
                      deal_margins })
 }

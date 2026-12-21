@@ -1,5 +1,5 @@
 pub mod engine;
-pub use engine::{card, state, bidding, trick, play, scoring, game, cfn};
+pub use engine::{card, state, bidding, trick, play, scoring, game, cfn, match_end};
 pub mod search;
 pub use search::{solver, determinize, rollout};
 #[cfg(feature = "rand")]
