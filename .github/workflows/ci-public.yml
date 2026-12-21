@@ -37,6 +37,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace
+      # Le cœur doit compiler sans `rand` (portabilité, ticket T-003). Seule la
+      # bibliothèque est concernée : les binaires d'outillage exigent `rand`.
+      - run: cargo check -p colver-core --lib --no-default-features
       # Sans `--release` : les tests du noyau tiennent en quelques minutes en
       # debug, et une CI qui compile en LTO fat coûterait dix fois plus cher
       # pour le même verdict.

@@ -511,6 +511,7 @@ pub fn permute_dmc_obs_tr(obs: &mut [f32], perm: &[u8; 4]) {
 /// - obs_data: flat batch×411
 /// - mask_data: flat batch×32
 /// - actions: batch (canonical card indices)
+#[cfg(feature = "rand")]
 pub fn augment_play_batch_tr(
     obs_data: &mut [f32],
     mask_data: &mut [f32],
@@ -532,6 +533,7 @@ pub fn augment_play_batch_tr(
     }
 }
 
+#[cfg(feature = "rand")]
 pub fn augment_play_batch(
     obs_data: &mut [f32],
     mask_data: &mut [f32],
@@ -558,6 +560,7 @@ pub fn augment_play_batch(
 /// - obs_data: flat batch×114
 /// - mask_data: flat batch×43
 /// - actions: batch
+#[cfg(feature = "rand")]
 pub fn augment_bid_batch(
     obs_data: &mut [f32],
     mask_data: &mut [f32],
@@ -571,6 +574,7 @@ pub fn augment_bid_batch(
 /// Permutes the first BID_OBS_DIM (108) elements (hand + bid history + position).
 /// Score-aware extras at [108..113] are suit-invariant; the v3 belote bits at
 /// [113..117] ARE suit-dependent and are permuted accordingly.
+#[cfg(feature = "rand")]
 pub fn augment_bid_batch_with_obs_dim(
     obs_data: &mut [f32],
     mask_data: &mut [f32],
