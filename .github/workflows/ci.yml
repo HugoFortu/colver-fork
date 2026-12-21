@@ -38,6 +38,8 @@ jobs:
       # debug, et une CI qui compile en LTO fat coûterait dix fois plus cher
       # pour le même verdict.
       - run: cargo test -p colver-core
+      # Contrat de session : schéma JSON et conversion vers les indices du moteur.
+      - run: cargo test -p colver-session
 
   wheel:
     name: La roue se construit, et sans le site

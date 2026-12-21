@@ -1,5 +1,5 @@
 [workspace]
-members = ["colver-core", "colver-py", "colver-wasm"]
+members = ["colver-core", "colver-session", "colver-py", "colver-wasm"]
 resolver = "2"
 
 [profile.release]

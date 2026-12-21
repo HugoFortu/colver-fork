@@ -1,0 +1,17 @@
+[package]
+name = "colver-session"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Contrat de session de colver-fork : types lisibles, schéma versionné, conversion vers les indices du moteur"
+publish = false
+
+[dependencies]
+# Sans `rand` : la session reste compilable sur le cœur minimal (portabilité,
+# ticket T-003). Le hasard sera injecté par l'hôte.
+colver-core = { path = "../colver-core", default-features = false }
+# Exigé par SES-01 (schéma JSON). Ajouté ici et pas au cœur, qui reste sans serde.
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

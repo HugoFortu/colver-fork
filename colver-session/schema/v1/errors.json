@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "examples": [
+    {
+      "code": "NOT_YOUR_TURN",
+      "message": "it is not this seat's turn"
+    },
+    {
+      "code": "INVALID_ACTION",
+      "message": "this action is not legal now"
+    },
+    {
+      "code": "WRONG_PHASE",
+      "message": "this action does not belong to the current phase"
+    },
+    {
+      "code": "STALE_REVISION",
+      "message": "the expected revision is stale; resynchronize"
+    },
+    {
+      "code": "MATCH_OVER",
+      "message": "the match is over"
+    },
+    {
+      "code": "UNSUPPORTED_RULESET",
+      "message": "this ruleset is not supported"
+    }
+  ]
+}

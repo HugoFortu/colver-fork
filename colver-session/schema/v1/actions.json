@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "examples": [
+    {
+      "type": "pass"
+    },
+    {
+      "type": "bid",
+      "contract": {
+        "kind": "points",
+        "value": 80,
+        "trump": "spades"
+      }
+    },
+    {
+      "type": "bid",
+      "contract": {
+        "kind": "points",
+        "value": 100,
+        "trump": "hearts"
+      }
+    },
+    {
+      "type": "bid",
+      "contract": {
+        "kind": "points",
+        "value": 120,
+        "trump": "all_trump"
+      }
+    },
+    {
+      "type": "bid",
+      "contract": {
+        "kind": "points",
+        "value": 160,
+        "trump": "no_trump"
+      }
+    },
+    {
+      "type": "bid",
+      "contract": {
+        "kind": "capot",
+        "trump": "diamonds"
+      }
+    },
+    {
+      "type": "bid",
+      "contract": {
+        "kind": "generale",
+        "trump": "clubs"
+      }
+    },
+    {
+      "type": "coinche"
+    },
+    {
+      "type": "surcoinche"
+    },
+    {
+      "type": "play_card",
+      "card": "JH"
+    },
+    {
+      "type": "play_card",
+      "card": "10S"
+    }
+  ]
+}
