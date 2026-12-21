@@ -11,6 +11,8 @@ Les fichiers de `v1/` sont des **exemples de référence** : les tests de la cra
 | `v1/cards.json` | les 32 codes de carte |
 | `v1/actions.json` | une action de chaque forme |
 | `v1/errors.json` | chaque code d'erreur stable et son message |
+| `v1/view.json` | une vue de joueur pendant le jeu, tirée d'une partie réelle |
+| `v1/events.json` | un enregistrement de chaque type d'événement, avec ses destinataires |
 
 ## Conventions
 
@@ -22,6 +24,7 @@ Les fichiers de `v1/` sont des **exemples de référence** : les tests de la cra
   `"10S"` dix de pique.
 - **Mode d'atout** : `"spades"`, `"hearts"`, `"diamonds"`, `"clubs"`, `"all_trump"` (tout atout),
   `"no_trump"` (sans atout).
+- **Coinche** (niveau d'un contrat) : `"none"`, `"coinche"`, `"surcoinche"`.
 - **Phase** : `"bidding"`, `"take_round_1"` et `"take_round_2"` (prise en belote classique),
   `"play"`, `"deal_over"`, `"match_over"`.
 
@@ -43,6 +46,39 @@ générale peuvent être bien formés et refusés par le profil de règles de la
 par 10 et le capot, en couleur.
 
 Les annonces et la prise de la belote classique s'ajouteront comme nouveaux types d'action.
+
+## Vue d'un joueur
+
+`observe(seat)` renvoie tout ce que ce siège a le droit de voir, et rien d'autre : sa main
+(`own_hand`), le nombre de cartes de chaque siège (`hand_sizes`), les paroles de la donne
+(`bids`), le contrat (`contract`, avec `bidder` et `coinche`), le pli en cours (`current_trick`,
+cartes dans l'ordre de jeu à partir du meneur) et le dernier pli terminé (`last_trick`, avec
+`winner`), les plis et points de cartes ramassés (`tricks_won`, `trick_points`), les belotes
+annoncées (`belotes`), les scores (`match_scores`, `deals`), le gagnant éventuel (`winner`) et
+ses actions légales (`legal_actions`, vide si ce n'est pas son tour).
+
+Une vue ne contient **jamais** une carte non jouée d'un autre siège, la graine ni l'état du
+générateur. La vue complète est envoyée à la connexion et à la reconnexion ; les événements
+donnent ensuite le détail de chaque opération.
+
+## Événements
+
+Chaque opération acceptée renvoie une transition : `{"revision": 13, "events": [...]}`. Chaque
+événement a des destinataires : `"public"` (tous les sièges) ou `{"seat":"south"}` (ce siège
+seulement).
+
+| Événement | Destinataires | Contenu |
+|---|---|---|
+| `deal_started` | public | numéro de donne, donneur |
+| `hand_dealt` | **privé** : le siège concerné | les 8 cartes de sa main |
+| `player_acted` | public | siège et action (parole ou carte) |
+| `contract_set` | public | contrat à la clôture des enchères |
+| `belote` | public | siège ; `rebelote` à la seconde carte |
+| `trick_won` | public | numéro du pli, meneur, cartes, gagnant |
+| `deal_ended` | public | résultat de la donne (annulée ou non) et scores du match |
+| `match_ended` | public | équipe gagnante et scores finaux |
+
+Aucun événement public ne contient une carte non jouée. `hand_dealt` est le seul événement privé.
 
 ## Erreurs
 

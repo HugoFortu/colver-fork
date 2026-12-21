@@ -98,6 +98,18 @@ impl Action {
     }
 }
 
+/// Contrat du moteur exprimé dans le schéma, ou `None` sans contrat (donne passée).
+/// Passe par la même table que les enchères.
+pub(crate) fn contract_from_engine(contract: &colver_core::state::Contract) -> Option<Contract> {
+    if contract.value == 0 || contract.trump >= 4 {
+        return None;
+    }
+    match Action::from_legacy(LegacyAction::Bid(encode_bid(contract.value, contract.trump)))? {
+        Action::Bid { contract } => Some(contract),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -175,6 +187,29 @@ mod tests {
         assert_eq!(Card::from_index(3).unwrap().to_string(), "JS");
         assert_eq!(Card::from_index(11).unwrap().to_string(), "JH");
         assert_eq!(Card::from_index(31).unwrap().to_string(), "AC");
+    }
+
+    #[test]
+    fn engine_contracts_convert_through_the_bid_table() {
+        use colver_core::state::Contract as Core;
+        let core = |value, trump| Core { trump, value, team: 0, coinche: 0 };
+        assert_eq!(contract_from_engine(&core(0, 0)), None);
+        assert_eq!(
+            contract_from_engine(&core(10, 1)),
+            Some(Contract::Points { value: 100, trump: Trump::Hearts })
+        );
+        assert_eq!(
+            contract_from_engine(&core(25, 3)),
+            Some(Contract::Capot { trump: Trump::Clubs })
+        );
+        for index in 1..=40u8 {
+            let (value, trump) = decode_bid(index);
+            let expected = match Action::from_legacy(LegacyAction::Bid(index)) {
+                Some(Action::Bid { contract }) => contract,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(contract_from_engine(&core(value, trump)), Some(expected));
+        }
     }
 
     #[test]
