@@ -38,8 +38,8 @@ relatives à `colver-core/src/`.
 6. **Les espaces d'actions dépassent 64 bits.** `legal_actions()` renvoie un `u64`. Avec TA/SA et
    générale, la cible de 69 actions d'enchères ne tient plus. Il faut un `u128` ou une
    représentation dédiée, ce qui touche toutes les signatures qui manipulent le masque.
-7. **Le budget `GameState` est serré.** Environ 84 octets aujourd'hui (calcul à partir des champs,
-   à confirmer par un test) sur 96 autorisés. Or `colver-py` copie l'état brut octet par octet
+7. **Le budget `GameState` est serré.** 84 octets aujourd'hui (mesuré par T-001 via
+   `get_state_bytes()`) sur 96 autorisés. Or `colver-py` copie l'état brut octet par octet
    (`get_state_bytes`/`set_state_bytes`). Le `Ruleset` complet ne peut donc pas vivre dans
    `GameState` : il faut un identifiant de profil compact (1–2 octets) pointant vers une table
    statique, ou un contexte passé à côté de l'état.
@@ -250,13 +250,14 @@ Conséquences pour le code, par rapport aux sections précédentes :
   surcoinché avec les meilleures annonces et quatre belotes TA : 4 × (162 + 250 + 350 + 80) = 3 368),
   donc `i16` suffit par donne et le cumul de match passe en `i32`.
 
-## 5. Corrections à apporter à `docs/audit-technique.md`
+## 5. Corrections de `docs/audit-technique.md`
 
-- Le résumé dit que `cargo` et `rustc` sont absents, alors que la section baseline montre 382 tests
-  passés et un benchmark complet : garder la version mesurée.
-- `python/colver/web/` est cité comme présent ; il a été retiré par le commit `244e842`.
-- Ajouter : code d'entraînement absent (§1.1), CI inactive sur le fork (§1.3), build sans feature
-  par défaut cassé (§1.4), absence de validation des actions en release (§1.2), 55 tests
-  `#[ignore]` dans le code (52 comptés à l'exécution), dont une partie seulement documentée
-  (variables d'environnement playgen, bijection longue de `hand_class`, RNG).
-- Les licences des poids sont vérifiables : les quatre fiches `docs/hf/*/README.md` déclarent MIT.
+Appliquées par T-001 (audit version 2, révision `3360204`) :
+
+- le résumé ne dit plus que `cargo` et `rustc` sont absents ; il reprend la baseline mesurée ;
+- `python/colver/web/`, retiré par `244e842`, n'est plus cité comme présent ;
+- ajoutés : code d'entraînement absent (§1.1), absence de validation des actions en release
+  (§1.2), CI du fork (§1.3, T-002), build sans feature par défaut (§1.4, T-003), corpus
+  `upstream_legacy` (T-004), inventaire des tests ignorés (53 à l'exécution, 55 attributs dont
+  trois derrière `parallel` ; les 41 tests de recherche et de croyances passent en release) ;
+- licences des fiches de modèles : les quatre `docs/hf/*/README.md` déclarent MIT.
