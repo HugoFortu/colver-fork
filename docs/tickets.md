@@ -96,7 +96,8 @@ pour que la tranche verticale (backend, puis APK) avance pendant que les règles
 
 ### SES-01 · Crate `colver-session` : schéma et types lisibles — M
 **Dépend de** : T-003.  
-Nouvelle crate du workspace (elle peut dépendre de `serde`, pas `colver-core`). Types : carte
+Nouvelle crate du workspace, dépendant de `colver-core` sans feature par défaut ; `serde` est ajouté
+à la session, pas au cœur. Types : carte
 (`"JH"`), siège, équipe, phase, `Action` (enchère, coinche, surcoinche, passe, carte), erreurs stables,
 `schema_version`. Conversion unique avec les indices internes (43 enchères, 32 cartes).  
 **Acceptation** : conversion bijective sur les 32 cartes et les 43 actions ; exemples JSON de référence

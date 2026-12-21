@@ -1,0 +1,202 @@
+//! Conversion unique entre les types lisibles et les indices du moteur
+//! (profil `upstream_legacy`).
+//!
+//! Le moteur code une carte par `couleur × 8 + rang` (0 à 31) et une enchère par
+//! l'une de ses 43 actions (`colver_core::bidding`). Les deux espaces se
+//! chevauchent : une action se convertit donc toujours avec sa nature
+//! ([`LegacyAction::Bid`] ou [`LegacyAction::Card`]).
+//!
+//! Ce que le moteur historique ne sait pas représenter (TA, SA, générale, montant
+//! hors grille) donne `None` : la session le refusera comme action illégale.
+
+use colver_core::bidding::{
+    decode_bid, encode_bid, BID_COINCHE, BID_PASS, BID_SURCOINCHE, NUM_BID_ACTIONS,
+};
+use colver_core::card::{self as core_card, NUM_CARDS};
+
+use crate::types::{Action, Card, Contract, Rank, Suit, Trump};
+
+/// Valeur codée d'un capot dans le moteur (`Contract::value == 25`).
+const CAPOT_VALUE: u8 = 25;
+
+/// Action exprimée dans les indices du moteur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LegacyAction {
+    /// Action d'enchères, 0 à 42.
+    Bid(u8),
+    /// Carte jouée, 0 à 31.
+    Card(u8),
+}
+
+impl Card {
+    /// Indice du moteur : `couleur × 8 + rang`.
+    pub fn index(self) -> u8 {
+        core_card::make_card(core_card::Suit::from_u8(self.suit.index()), self.rank.index())
+    }
+
+    pub fn from_index(index: u8) -> Option<Card> {
+        if index as usize >= NUM_CARDS {
+            return None;
+        }
+        Some(Card {
+            suit: Suit::from_index(core_card::card_suit_u8(index))?,
+            rank: Rank::from_index(core_card::card_rank(index))?,
+        })
+    }
+}
+
+impl Action {
+    /// Action lisible correspondant à un indice du moteur, ou `None` hors plage.
+    pub fn from_legacy(action: LegacyAction) -> Option<Action> {
+        match action {
+            LegacyAction::Card(index) => Some(Action::PlayCard {
+                card: Card::from_index(index)?,
+            }),
+            LegacyAction::Bid(index) if index as usize >= NUM_BID_ACTIONS => None,
+            LegacyAction::Bid(BID_PASS) => Some(Action::Pass),
+            LegacyAction::Bid(BID_COINCHE) => Some(Action::Coinche),
+            LegacyAction::Bid(BID_SURCOINCHE) => Some(Action::Surcoinche),
+            LegacyAction::Bid(index) => {
+                let (value, suit_index) = decode_bid(index);
+                let trump = Trump::from(Suit::from_index(suit_index)?);
+                let contract = if value == CAPOT_VALUE {
+                    Contract::Capot { trump }
+                } else {
+                    Contract::Points {
+                        value: u16::from(value) * 10,
+                        trump,
+                    }
+                };
+                Some(Action::Bid { contract })
+            }
+        }
+    }
+
+    /// Indice du moteur de cette action, ou `None` si `upstream_legacy` ne sait
+    /// pas la représenter.
+    pub fn to_legacy(self) -> Option<LegacyAction> {
+        match self {
+            Action::Pass => Some(LegacyAction::Bid(BID_PASS)),
+            Action::Coinche => Some(LegacyAction::Bid(BID_COINCHE)),
+            Action::Surcoinche => Some(LegacyAction::Bid(BID_SURCOINCHE)),
+            Action::PlayCard { card } => Some(LegacyAction::Card(card.index())),
+            Action::Bid { contract } => {
+                let suit_index = contract.trump().suit()?.index();
+                let value = match contract {
+                    Contract::Points { value, .. } => {
+                        if value % 10 != 0 || !(80..=160).contains(&value) {
+                            return None;
+                        }
+                        (value / 10) as u8
+                    }
+                    Contract::Capot { .. } => CAPOT_VALUE,
+                    Contract::Generale { .. } => return None,
+                };
+                Some(LegacyAction::Bid(encode_bid(value, suit_index)))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    fn points(value: u16, trump: Trump) -> Action {
+        Action::Bid {
+            contract: Contract::Points { value, trump },
+        }
+    }
+
+    #[test]
+    fn cards_are_a_bijection_with_engine_indices() {
+        let mut seen = HashSet::new();
+        for index in 0..NUM_CARDS as u8 {
+            let card = Card::from_index(index).expect("indice de carte valide");
+            assert_eq!(card.index(), index);
+            assert_eq!(card.to_string(), core_card::card_name(index), "même nom que le moteur");
+            assert!(seen.insert(card));
+        }
+        for card in Card::all() {
+            assert_eq!(Card::from_index(card.index()), Some(card));
+        }
+        for index in NUM_CARDS as u8..=u8::MAX {
+            assert_eq!(Card::from_index(index), None);
+        }
+    }
+
+    #[test]
+    fn bid_actions_are_a_bijection_with_engine_indices() {
+        let mut seen = HashSet::new();
+        for index in 0..NUM_BID_ACTIONS as u8 {
+            let action = Action::from_legacy(LegacyAction::Bid(index)).expect("action valide");
+            assert_eq!(action.to_legacy(), Some(LegacyAction::Bid(index)), "{action:?}");
+            assert!(seen.insert(action), "{action:?} en double");
+            assert!(!matches!(action, Action::PlayCard { .. }));
+        }
+        assert_eq!(seen.len(), 43);
+        for index in NUM_BID_ACTIONS as u8..=u8::MAX {
+            assert_eq!(Action::from_legacy(LegacyAction::Bid(index)), None);
+        }
+    }
+
+    #[test]
+    fn play_actions_are_a_bijection_with_engine_indices() {
+        for index in 0..NUM_CARDS as u8 {
+            let action = Action::from_legacy(LegacyAction::Card(index)).expect("carte valide");
+            assert_eq!(action.to_legacy(), Some(LegacyAction::Card(index)));
+        }
+        assert_eq!(Action::from_legacy(LegacyAction::Card(32)), None);
+    }
+
+    #[test]
+    fn known_engine_indices() {
+        let from = |i| Action::from_legacy(LegacyAction::Bid(i)).unwrap();
+        assert_eq!(from(0), Action::Pass);
+        assert_eq!(from(1), points(80, Trump::Spades));
+        assert_eq!(from(2), points(80, Trump::Hearts));
+        assert_eq!(from(36), points(160, Trump::Clubs));
+        assert_eq!(
+            from(37),
+            Action::Bid {
+                contract: Contract::Capot { trump: Trump::Spades }
+            }
+        );
+        assert_eq!(
+            from(40),
+            Action::Bid {
+                contract: Contract::Capot { trump: Trump::Clubs }
+            }
+        );
+        assert_eq!(from(41), Action::Coinche);
+        assert_eq!(from(42), Action::Surcoinche);
+        assert_eq!(Card::from_index(3).unwrap().to_string(), "JS");
+        assert_eq!(Card::from_index(11).unwrap().to_string(), "JH");
+        assert_eq!(Card::from_index(31).unwrap().to_string(), "AC");
+    }
+
+    #[test]
+    fn actions_outside_upstream_legacy_are_not_representable() {
+        let generale = Action::Bid {
+            contract: Contract::Generale { trump: Trump::Hearts },
+        };
+        let capot_ta = Action::Bid {
+            contract: Contract::Capot { trump: Trump::AllTrump },
+        };
+        for action in [
+            points(100, Trump::AllTrump),
+            points(100, Trump::NoTrump),
+            points(70, Trump::Hearts),
+            points(85, Trump::Hearts),
+            points(170, Trump::Hearts),
+            points(250, Trump::Hearts),
+            points(0, Trump::Hearts),
+            generale,
+            capot_ta,
+        ] {
+            assert_eq!(action.to_legacy(), None, "{action:?}");
+        }
+    }
+}

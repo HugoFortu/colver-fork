@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "seats": [
+    "north",
+    "east",
+    "south",
+    "west"
+  ],
+  "teams": [
+    "ns",
+    "ew"
+  ],
+  "suits": [
+    "spades",
+    "hearts",
+    "diamonds",
+    "clubs"
+  ],
+  "trumps": [
+    "spades",
+    "hearts",
+    "diamonds",
+    "clubs",
+    "all_trump",
+    "no_trump"
+  ],
+  "phases": [
+    "bidding",
+    "take_round_1",
+    "take_round_2",
+    "play",
+    "deal_over",
+    "match_over"
+  ]
+}
