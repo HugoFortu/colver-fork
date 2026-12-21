@@ -27,8 +27,9 @@ relatives à `colver-core/src/`.
    validation (T12).
 3. **La CI ne tourne pas sur le fork.** Tous les jobs de `.github/workflows/ci-public.yml` et
    `publish.yml` sont gardés par `if: github.repository == 'Avo-k/colver'`.
-4. **`cargo check -p colver-core --no-default-features` échoue** (vérifié) : `suit_perm.rs`
-   l. 518, 539, 565, 579 utilisent `rand::Rng` hors feature `rand`.
+4. **`cargo check -p colver-core --no-default-features` échouait** (vérifié) : `suit_perm.rs`
+   l. 518, 539, 565, 579 utilisaient `rand::Rng` hors feature `rand`. Corrigé par T-003 pour la
+   bibliothèque ; les binaires d'outillage gardent leur dépendance à `rand`.
 5. **Le profil maison le plus proche de Colver n'est pas `house_contree`.** Le barème historique de
    Colver (« points faits + demandés », C ajouté au preneur) ressemble davantage à la coinche maison
    qu'à la contrée maison, où le contrat réussi n'ajoute pas C (S14). Le nom « contrée » de Colver

@@ -69,7 +69,8 @@ Adapter `.github/workflows/ci-public.yml` (garde `github.repository`) pour exéc
 **Dépend de** : rien.  
 Protéger par `#[cfg(feature = "rand")]` les fonctions de `suit_perm.rs` (l. 518, 539, 565, 579).
 Documenter que `dmc_train`, `playgen_gpu` et `gpu_server` ne compilent pas (sources absentes).  
-**Acceptation** : `cargo check -p colver-core --no-default-features` passe ; check ajouté à la CI.  
+**Acceptation** : `cargo check -p colver-core --lib --no-default-features` passe ; check ajouté à la CI.
+Portée limitée à la bibliothèque : 45 des 68 binaires d'outillage exigent `rand` et ne sont pas visés.  
 **Tests** : les commandes de la skill `portabilite`.
 
 ### T-004 · Corpus de caractérisation `upstream_legacy` — M

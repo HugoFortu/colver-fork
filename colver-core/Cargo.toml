@@ -16,6 +16,12 @@ parallel = ["dep:rayon", "rand"]
 #
 # Ça sert aussi le miroir public : lui retirer le code d'entraînement cassait
 # `--features gpu_server` (4 × E0583), parce que `gpu_server` tirait `dmc_train`.
+#
+# ⚠ Fork (colver-fork) : les fichiers source de ces modules ne sont pas publiés dans le
+# miroir — `playgen/{model,gpu}.rs`, `*_candle.rs`, `dmc/gpu_rollout.rs` et les binaires
+# `train_*` déclarés plus bas sont absents. `playgen_gpu`, `dmc_train` et `gpu_server` ne
+# peuvent donc pas compiler ici (et `candle-core` active `cuda`, indisponible sur Mac/AMD).
+# Le cœur jouable se vérifie avec `cargo check -p colver-core --lib --no-default-features`.
 playgen_gpu = ["rand", "dep:candle-core", "dep:candle-nn"]
 dmc_train = ["playgen_gpu", "dep:clap"]
 gpu_server = ["playgen_gpu", "dep:tiny_http", "dep:serde", "dep:serde_json"]

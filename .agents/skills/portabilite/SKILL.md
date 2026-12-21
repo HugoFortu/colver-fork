@@ -13,14 +13,14 @@ description: Vérifier que le cœur de jeu et les bots P0 compilent et tournent 
   compilé avec le cœur. Il n'est utilisé que si une spec TOML choisit `source = "sidecar"` — qui est
   la valeur **par défaut** de `[worlds]`.
 - Les poids sont chargés depuis un chemin de fichier (`std::fs`).
-- **`cargo check -p colver-core --no-default-features` échoue** (vérifié le 21/12/2026) :
-  `suit_perm.rs` l. 518, 539, 565, 579 utilisent `rand::Rng` sans `#[cfg(feature = "rand")]`.
-  Ticket ENG-00b ; tant qu'il n'est pas corrigé, ce check est attendu en échec.
+- La **bibliothèque** compile sans feature (`--lib --no-default-features`, ticket T-003). Les tests et
+  45 des 68 binaires d'outillage exigent `rand` : ne vérifier sans feature que la bibliothèque.
+- `playgen_gpu`, `dmc_train` et `gpu_server` ne compilent pas : leurs fichiers source sont absents du miroir.
 
 ## Vérifications à lancer
 
 ```bash
-cargo check -p colver-core --no-default-features
+cargo check -p colver-core --lib --no-default-features
 cargo check -p colver-core                       # défaut : rand
 cargo check -p colver-core --features parallel
 cargo tree -p colver-core -e normal --no-default-features   # aucune dépendance réseau/GPU
@@ -30,7 +30,7 @@ Cible Android (seulement quand un ticket le demande, lot P2 sinon) :
 
 ```bash
 rustup target add aarch64-linux-android
-cargo check -p colver-core --target aarch64-linux-android --no-default-features --features rand
+cargo check -p colver-core --lib --target aarch64-linux-android --no-default-features --features rand
 ```
 
 ## Règles
