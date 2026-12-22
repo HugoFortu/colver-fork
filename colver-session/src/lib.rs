@@ -9,6 +9,9 @@
 //! enchaînement des donnes et fin de match. Toute action est vérifiée avant de
 //! toucher l'état.
 //!
+//! [`Match::observe`] (SES-03) donne la vue filtrée d'un siège, et chaque
+//! opération acceptée renvoie ses [`Event`]s, publics ou privés.
+//!
 //! SES-01 pose le vocabulaire du schéma JSON versionné ([`SCHEMA_VERSION`]) :
 //! cartes (`"JH"`), sièges (`"south"`), équipes (`"ns"`), phases, actions
 //! (`{"type":"play_card","card":"JH"}`) et codes d'erreur stables. Les exemples de
@@ -23,13 +26,20 @@
 //! partie du schéma : la seule table de conversion est le module [`legacy`].
 
 mod error;
+mod event;
 pub mod legacy;
 mod rng;
 mod session;
 mod types;
+mod view;
 
 pub use error::{ErrorCode, SessionError};
-pub use session::{DealResult, Match, UPSTREAM_LEGACY};
+pub use event::{Audience, Event, EventRecord, Transition};
+pub use session::{Match, UPSTREAM_LEGACY};
+pub use view::{
+    BeloteView, BidRecord, BySeat, ByTeam, CoincheLevel, ContractView, DealResult, PlayedCard,
+    PlayerView, TrickView,
+};
 pub use types::{Action, Card, Contract, ParseCardError, Phase, Rank, Seat, Suit, Team, Trump};
 
 /// Version du schéma JSON partagé avec `belote-app`.

@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "description": "Vue du siège sud pendant le jeu, tirée d'une partie réelle (graine 2027). Les mains des autres sièges n'y figurent pas.",
+  "examples": [
+    {
+      "schema_version": 1,
+      "ruleset": "upstream_legacy",
+      "revision": 19,
+      "seat": "south",
+      "phase": "play",
+      "deal_number": 1,
+      "dealer": "north",
+      "current_player": "south",
+      "own_hand": [
+        "10S",
+        "QH",
+        "KH",
+        "JD",
+        "AC"
+      ],
+      "hand_sizes": {
+        "north": 4,
+        "east": 4,
+        "south": 5,
+        "west": 5
+      },
+      "bids": [
+        {
+          "seat": "east",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "points",
+              "value": 160,
+              "trump": "spades"
+            }
+          }
+        },
+        {
+          "seat": "south",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "capot",
+              "trump": "diamonds"
+            }
+          }
+        },
+        {
+          "seat": "west",
+          "action": {
+            "type": "pass"
+          }
+        },
+        {
+          "seat": "north",
+          "action": {
+            "type": "pass"
+          }
+        },
+        {
+          "seat": "east",
+          "action": {
+            "type": "pass"
+          }
+        }
+      ],
+      "contract": {
+        "kind": "capot",
+        "trump": "diamonds",
+        "bidder": "south",
+        "coinche": "none"
+      },
+      "current_trick": {
+        "leader": "north",
+        "cards": [
+          {
+            "seat": "north",
+            "card": "JS"
+          },
+          {
+            "seat": "east",
+            "card": "AS"
+          }
+        ]
+      },
+      "last_trick": {
+        "leader": "south",
+        "cards": [
+          {
+            "seat": "south",
+            "card": "7S"
+          },
+          {
+            "seat": "west",
+            "card": "9S"
+          },
+          {
+            "seat": "north",
+            "card": "QS"
+          },
+          {
+            "seat": "east",
+            "card": "8S"
+          }
+        ],
+        "winner": "north"
+      },
+      "tricks_won": {
+        "ns": 3,
+        "ew": 0
+      },
+      "trick_points": {
+        "ns": 33,
+        "ew": 0
+      },
+      "belotes": [],
+      "match_scores": {
+        "ns": 0,
+        "ew": 0
+      },
+      "deals": [],
+      "winner": null,
+      "legal_actions": [
+        {
+          "type": "play_card",
+          "card": "10S"
+        }
+      ]
+    }
+  ]
+}

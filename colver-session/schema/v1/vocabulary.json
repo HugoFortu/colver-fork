@@ -31,5 +31,10 @@
     "play",
     "deal_over",
     "match_over"
+  ],
+  "coinche_levels": [
+    "none",
+    "coinche",
+    "surcoinche"
   ]
 }

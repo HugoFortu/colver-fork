@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "description": "Un enregistrement de chaque type d'événement, avec ses destinataires : \"public\" ou {\"seat\": …} pour un événement privé.",
+  "examples": [
+    {
+      "audience": "public",
+      "event": {
+        "type": "deal_started",
+        "deal_number": 1,
+        "dealer": "north"
+      }
+    },
+    {
+      "audience": {
+        "seat": "north"
+      },
+      "event": {
+        "type": "hand_dealt",
+        "seat": "north",
+        "cards": [
+          "JS",
+          "QS",
+          "KS",
+          "7H",
+          "QD",
+          "10D",
+          "KC",
+          "10C"
+        ]
+      }
+    },
+    {
+      "audience": {
+        "seat": "east"
+      },
+      "event": {
+        "type": "hand_dealt",
+        "seat": "east",
+        "cards": [
+          "8S",
+          "AS",
+          "9H",
+          "JH",
+          "10H",
+          "7D",
+          "8C",
+          "JC"
+        ]
+      }
+    },
+    {
+      "audience": {
+        "seat": "south"
+      },
+      "event": {
+        "type": "hand_dealt",
+        "seat": "south",
+        "cards": [
+          "7S",
+          "10S",
+          "QH",
+          "KH",
+          "AH",
+          "9D",
+          "JD",
+          "AC"
+        ]
+      }
+    },
+    {
+      "audience": {
+        "seat": "west"
+      },
+      "event": {
+        "type": "hand_dealt",
+        "seat": "west",
+        "cards": [
+          "9S",
+          "8H",
+          "8D",
+          "KD",
+          "AD",
+          "7C",
+          "9C",
+          "QC"
+        ]
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "player_acted",
+        "seat": "east",
+        "action": {
+          "type": "bid",
+          "contract": {
+            "kind": "points",
+            "value": 160,
+            "trump": "spades"
+          }
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "player_acted",
+        "seat": "south",
+        "action": {
+          "type": "play_card",
+          "card": "JD"
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "contract_set",
+        "contract": {
+          "kind": "capot",
+          "trump": "diamonds",
+          "bidder": "south",
+          "coinche": "none"
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "trick_won",
+        "number": 1,
+        "trick": {
+          "leader": "east",
+          "cards": [
+            {
+              "seat": "east",
+              "card": "JH"
+            },
+            {
+              "seat": "south",
+              "card": "AH"
+            },
+            {
+              "seat": "west",
+              "card": "8H"
+            },
+            {
+              "seat": "north",
+              "card": "7H"
+            }
+          ],
+          "winner": "south"
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "deal_ended",
+        "result": {
+          "number": 1,
+          "dealer": "north",
+          "voided": false,
+          "scores": {
+            "ns": 0,
+            "ew": 412
+          }
+        },
+        "match_scores": {
+          "ns": 0,
+          "ew": 412
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "belote",
+        "seat": "south",
+        "rebelote": false
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "match_ended",
+        "winner": "ns",
+        "match_scores": {
+          "ns": 2828,
+          "ew": 412
+        }
+      }
+    }
+  ]
+}

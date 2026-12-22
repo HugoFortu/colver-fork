@@ -4,12 +4,12 @@ use std::collections::HashSet;
 
 use colver_core::match_end::{match_winner, MATCH_TARGET};
 use colver_session::{
-    Action, Card, Contract, ErrorCode, Match, Phase, Seat, SessionError, Team, Trump,
+    Action, ByTeam, Card, Contract, ErrorCode, Match, Phase, Seat, SessionError, Team, Trump,
     UPSTREAM_LEGACY,
 };
 
 fn new_match(seed: u64) -> Match {
-    Match::create(UPSTREAM_LEGACY, seed).expect("profil accepté")
+    Match::create(UPSTREAM_LEGACY, seed).expect("profil accepté").0
 }
 
 fn points(value: u16, trump: Trump) -> Action {
@@ -43,7 +43,8 @@ fn step(m: &mut Match) {
             m.apply_action(seat, action, rev)
         }
     }
-    .expect("opération scriptée acceptée");
+    .expect("opération scriptée acceptée")
+    .revision;
     assert_eq!(new_rev, rev + 1);
     assert_eq!(m.revision(), rev + 1);
 }
@@ -67,10 +68,10 @@ fn play_until_card_phase(m: &mut Match) {
 }
 
 /// L'opération doit échouer avec `code` sans rien changer au match.
-fn assert_rejected(
+fn assert_rejected<T: std::fmt::Debug>(
     m: &mut Match,
     code: ErrorCode,
-    op: impl FnOnce(&mut Match) -> Result<u64, SessionError>,
+    op: impl FnOnce(&mut Match) -> Result<T, SessionError>,
 ) {
     let before = m.clone();
     let err = op(m).expect_err("l'opération doit être refusée");
@@ -107,12 +108,12 @@ fn scripted_match_runs_to_the_target() {
         assert_eq!(r.dealer.index(), (first_dealer.index() + k as u8) % 4, "rotation");
         assert!(!r.voided);
         // Contrat à 80 non coinché : 162 points de cartes + 80, plus belote ou capot.
-        assert!(r.scores[0] + r.scores[1] >= 242, "{r:?}");
+        assert!(r.scores.ns + r.scores.ew >= 242, "{r:?}");
         if k + 1 < results.len() {
             assert!(cumulative[0] < MATCH_TARGET && cumulative[1] < MATCH_TARGET);
         }
-        cumulative[0] += r.scores[0];
-        cumulative[1] += r.scores[1];
+        cumulative[0] += r.score(Team::Ns);
+        cumulative[1] += r.score(Team::Ew);
     }
     assert_eq!([m.score(Team::Ns), m.score(Team::Ew)], cumulative);
     let winner = match_winner(cumulative).and_then(Team::from_index);
@@ -146,7 +147,7 @@ fn four_passes_void_the_deal_and_rotate_the_dealer() {
     assert_eq!(m.current_player(), None);
     let r = m.deal_results()[0];
     assert!(r.voided);
-    assert_eq!(r.scores, [0, 0]);
+    assert_eq!(r.scores, ByTeam::default());
     assert_eq!((m.score(Team::Ns), m.score(Team::Ew)), (0, 0));
 
     // Entre deux donnes, aucun joueur n'agit.
@@ -378,7 +379,8 @@ fn fuzzing_never_panics_and_refusals_change_nothing() {
             (m.apply_action(seat, action, expected), Some((seat, action)))
         };
         match result {
-            Ok(new_rev) => {
+            Ok(transition) => {
+                let new_rev = transition.revision;
                 // Oracle : seule la bonne révision passe, et seule une action légale.
                 assert_eq!(expected, before.revision());
                 assert_eq!(new_rev, before.revision() + 1);

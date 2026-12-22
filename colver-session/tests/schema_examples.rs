@@ -3,7 +3,8 @@
 
 use colver_session::legacy::LegacyAction;
 use colver_session::{
-    Action, Card, Contract, ErrorCode, Phase, SessionError, Seat, Suit, Team, Trump, SCHEMA_VERSION,
+    Action, Audience, Card, CoincheLevel, Contract, ErrorCode, Event, EventRecord, Phase,
+    PlayerView, SessionError, Seat, Suit, Team, Trump, SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -13,6 +14,8 @@ const ACTIONS: &str = include_str!("../schema/v1/actions.json");
 const ERRORS: &str = include_str!("../schema/v1/errors.json");
 const CARDS: &str = include_str!("../schema/v1/cards.json");
 const VOCABULARY: &str = include_str!("../schema/v1/vocabulary.json");
+const VIEW: &str = include_str!("../schema/v1/view.json");
+const EVENTS: &str = include_str!("../schema/v1/events.json");
 
 fn load(text: &str) -> Value {
     let doc: Value = serde_json::from_str(text).expect("JSON valide");
@@ -101,6 +104,40 @@ fn vocabulary_lists_every_value_in_order() {
     assert_eq!(list::<Suit>(&doc, "suits"), Suit::ALL);
     assert_eq!(list::<Trump>(&doc, "trumps"), Trump::ALL);
     assert_eq!(list::<Phase>(&doc, "phases"), Phase::ALL);
+    assert_eq!(
+        list::<CoincheLevel>(&doc, "coinche_levels"),
+        [CoincheLevel::None, CoincheLevel::Coinche, CoincheLevel::Surcoinche]
+    );
+}
+
+#[test]
+fn view_example_round_trips() {
+    let doc = load(VIEW);
+    let views: Vec<PlayerView> = list(&doc, "examples");
+    assert!(!views.is_empty());
+    for view in &views {
+        assert_eq!(view.schema_version, SCHEMA_VERSION);
+    }
+}
+
+#[test]
+fn event_examples_round_trip_and_cover_every_event() {
+    let doc = load(EVENTS);
+    let records: Vec<EventRecord> = list(&doc, "examples");
+    let has = |pred: &dyn Fn(&EventRecord) -> bool| records.iter().any(pred);
+    assert!(has(&|r| matches!(r.event, Event::DealStarted { .. })));
+    assert!(has(&|r| matches!(r.event, Event::HandDealt { .. })));
+    assert!(has(&|r| matches!(r.event, Event::PlayerActed { .. })));
+    assert!(has(&|r| matches!(r.event, Event::ContractSet { .. })));
+    assert!(has(&|r| matches!(r.event, Event::Belote { .. })));
+    assert!(has(&|r| matches!(r.event, Event::TrickWon { .. })));
+    assert!(has(&|r| matches!(r.event, Event::DealEnded { .. })));
+    assert!(has(&|r| matches!(r.event, Event::MatchEnded { .. })));
+    for record in &records {
+        // Une main n'est jamais publique, et un événement privé est toujours une main.
+        let private = matches!(record.audience, Audience::Seat(_));
+        assert_eq!(private, matches!(record.event, Event::HandDealt { .. }), "{record:?}");
+    }
 }
 
 #[test]

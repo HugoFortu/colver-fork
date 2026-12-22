@@ -6,36 +6,21 @@
 //! Aucune entrée ne peut faire paniquer l'API.
 
 use colver_core::bidding::NUM_BID_ACTIONS;
-use colver_core::card::{card_to_bit, CardIter, NUM_CARDS};
+use colver_core::card::{card_to_bit, NUM_CARDS};
 use colver_core::match_end::match_winner;
 use colver_core::state::{GameState, Phase as CorePhase};
 
 use crate::error::{ErrorCode, SessionError};
+use crate::event::{Event, EventRecord, Transition};
 use crate::legacy::LegacyAction;
 use crate::rng::SplitMix64;
 use crate::types::{Action, Card, Phase, Seat, Team};
+use crate::view::{self, BidRecord, ByTeam, DealResult, PlayerView};
+use crate::SCHEMA_VERSION;
 
 /// Identifiant du seul profil accepté pour l'instant. Les profils maison
 /// (`house_coinche`, …) arrivent avec RUL-01 et les lots suivants.
 pub const UPSTREAM_LEGACY: &str = "upstream_legacy";
-
-/// Résultat d'une donne terminée.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DealResult {
-    /// Numéro de la donne dans le match, à partir de 1.
-    pub number: u32,
-    pub dealer: Seat,
-    /// Quatre passes : la donne est annulée et marque 0-0.
-    pub voided: bool,
-    /// Points marqués par la donne, indexés par [`Team::index`].
-    pub scores: [i32; 2],
-}
-
-impl DealResult {
-    pub fn score(&self, team: Team) -> i32 {
-        self.scores[team.index() as usize]
-    }
-}
 
 /// Étape du match, au-dessus de l'état de donne du moteur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,9 +35,10 @@ enum Stage {
 
 /// Une partie complète sous le profil `upstream_legacy`.
 ///
-/// Opérations de confiance : [`Match::create`], [`Match::start_next_deal`] et les
-/// accesseurs qui lisent l'état complet (comme [`Match::hand`]) sont réservés à
-/// l'hôte. Ce qu'un joueur a le droit de voir passera par les vues filtrées (SES-03).
+/// Opérations de confiance : [`Match::create`], [`Match::start_next_deal`] et
+/// [`Match::hand`] sont réservées à l'hôte. Un joueur ne reçoit que
+/// [`Match::observe`] pour son siège et les événements qui lui sont destinés
+/// ([`Transition::events_for`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Match {
     rng: SplitMix64,
@@ -62,19 +48,23 @@ pub struct Match {
     scores: [i32; 2],
     deal_number: u32,
     results: Vec<DealResult>,
+    /// Paroles de la donne en cours (le moteur ne garde que la dernière enchère).
+    bids: Vec<BidRecord>,
 }
 
 impl Match {
     /// Crée un match et distribue la première donne. Le premier donneur et toutes
     /// les mains découlent de `seed`, que l'hôte tire d'une source sûre et garde secrète.
-    pub fn create(ruleset: &str, seed: u64) -> Result<Match, SessionError> {
+    ///
+    /// La transition renvoyée (révision 0) annonce la donne et remet à chaque siège sa main.
+    pub fn create(ruleset: &str, seed: u64) -> Result<(Match, Transition), SessionError> {
         if ruleset != UPSTREAM_LEGACY {
             return Err(ErrorCode::UnsupportedRuleset.into());
         }
         let mut rng = SplitMix64::new(seed);
         let dealer = rng.below(4) as u8;
         let state = deal(&mut rng, dealer);
-        Ok(Match {
+        let m = Match {
             rng,
             state,
             stage: Stage::InDeal,
@@ -82,7 +72,13 @@ impl Match {
             scores: [0, 0],
             deal_number: 1,
             results: Vec::new(),
-        })
+            bids: Vec::new(),
+        };
+        let transition = Transition {
+            revision: 0,
+            events: m.deal_events(),
+        };
+        Ok((m, transition))
     }
 
     /// Révision courante. Elle augmente de 1 à chaque opération acceptée.
@@ -113,7 +109,7 @@ impl Match {
 
     /// Donneur de la donne en cours (ou de la dernière donne jouée).
     pub fn dealer(&self) -> Seat {
-        seat(self.state.dealer)
+        view::seat(self.state.dealer)
     }
 
     /// Numéro de la donne en cours (ou de la dernière donne jouée), à partir de 1.
@@ -140,11 +136,9 @@ impl Match {
     }
 
     /// Main d'un siège, dans l'ordre des indices du moteur. Opération de confiance :
-    /// ne jamais l'envoyer à un autre joueur.
+    /// ne jamais l'envoyer à un autre joueur (utiliser [`Match::observe`]).
     pub fn hand(&self, seat: Seat) -> Vec<Card> {
-        CardIter(self.state.hands[seat.index() as usize])
-            .filter_map(Card::from_index)
-            .collect()
+        view::cards(self.state.hands[seat.index() as usize])
     }
 
     /// Actions légales du siège : vide si ce n'est pas son tour.
@@ -164,7 +158,35 @@ impl Match {
             .collect()
     }
 
-    /// Applique l'action d'un joueur et renvoie la nouvelle révision.
+    /// Vue filtrée du siège : sa main et l'information publique, rien d'autre.
+    pub fn observe(&self, seat: Seat) -> PlayerView {
+        let state = &self.state;
+        PlayerView {
+            schema_version: SCHEMA_VERSION,
+            ruleset: UPSTREAM_LEGACY.to_string(),
+            revision: self.revision,
+            seat,
+            phase: self.phase(),
+            deal_number: self.deal_number,
+            dealer: self.dealer(),
+            current_player: self.current_player(),
+            own_hand: self.hand(seat),
+            hand_sizes: view::hand_sizes(state),
+            bids: self.bids.clone(),
+            contract: view::contract_view(state),
+            current_trick: view::current_trick(state),
+            last_trick: view::completed_tricks(state).pop(),
+            tricks_won: ByTeam::new([i32::from(state.tricks_won[0]), i32::from(state.tricks_won[1])]),
+            trick_points: ByTeam::new([i32::from(state.points[0]), i32::from(state.points[1])]),
+            belotes: view::belotes(state),
+            match_scores: ByTeam::new(self.scores),
+            deals: self.results.clone(),
+            winner: self.winner(),
+            legal_actions: self.legal_actions(seat),
+        }
+    }
+
+    /// Applique l'action d'un joueur.
     ///
     /// Erreurs, dans l'ordre de vérification : `MATCH_OVER`, `STALE_REVISION`,
     /// `WRONG_PHASE` (entre deux donnes, ou action d'une autre phase), `NOT_YOUR_TURN`,
@@ -175,7 +197,7 @@ impl Match {
         seat: Seat,
         action: Action,
         expected_revision: u64,
-    ) -> Result<u64, SessionError> {
+    ) -> Result<Transition, SessionError> {
         self.check_open(expected_revision)?;
         if self.stage != Stage::InDeal {
             return Err(ErrorCode::WrongPhase.into());
@@ -197,17 +219,32 @@ impl Match {
         }
 
         // Validé : seule partie qui modifie l'état.
+        let before = self.state;
         self.state.step(index);
+        let mut events = vec![EventRecord::public(Event::PlayerActed { seat, action })];
+        if in_bidding {
+            self.bids.push(BidRecord { seat, action });
+            if self.state.phase == CorePhase::Playing {
+                if let Some(contract) = view::contract_view(&self.state) {
+                    events.push(EventRecord::public(Event::ContractSet { contract }));
+                }
+            }
+        } else {
+            self.play_events(&before, seat, &mut events);
+        }
         if self.state.is_terminal() {
-            self.finish_deal();
+            self.finish_deal(&mut events);
         }
         self.revision += 1;
-        Ok(self.revision)
+        Ok(Transition {
+            revision: self.revision,
+            events,
+        })
     }
 
     /// Distribue la donne suivante, donneur suivant (y compris après une donne
     /// annulée). Opération de l'hôte, acceptée seulement entre deux donnes.
-    pub fn start_next_deal(&mut self, expected_revision: u64) -> Result<u64, SessionError> {
+    pub fn start_next_deal(&mut self, expected_revision: u64) -> Result<Transition, SessionError> {
         self.check_open(expected_revision)?;
         if self.stage != Stage::DealOver {
             return Err(ErrorCode::WrongPhase.into());
@@ -216,8 +253,12 @@ impl Match {
         self.state = deal(&mut self.rng, dealer);
         self.stage = Stage::InDeal;
         self.deal_number += 1;
+        self.bids.clear();
         self.revision += 1;
-        Ok(self.revision)
+        Ok(Transition {
+            revision: self.revision,
+            events: self.deal_events(),
+        })
     }
 
     fn check_open(&self, expected_revision: u64) -> Result<(), SessionError> {
@@ -230,7 +271,46 @@ impl Match {
         Ok(())
     }
 
-    fn finish_deal(&mut self) {
+    /// Événements d'une donne qui commence : annonce publique, main privée par siège.
+    fn deal_events(&self) -> Vec<EventRecord> {
+        let mut events = vec![EventRecord::public(Event::DealStarted {
+            deal_number: self.deal_number,
+            dealer: self.dealer(),
+        })];
+        for seat in Seat::ALL {
+            events.push(EventRecord::private(
+                seat,
+                Event::HandDealt {
+                    seat,
+                    cards: self.hand(seat),
+                },
+            ));
+        }
+        events
+    }
+
+    /// Belote et pli terminé, déduits de l'état avant et après la carte.
+    fn play_events(&self, before: &GameState, seat: Seat, events: &mut Vec<EventRecord>) {
+        let team = seat.team().index() as usize;
+        if self.state.belote[team] != before.belote[team] {
+            events.push(EventRecord::public(Event::Belote {
+                seat,
+                rebelote: self.state.belote[team] >= 2,
+            }));
+        }
+        let done_before = before.tricks_won[0] + before.tricks_won[1];
+        let done_after = self.state.tricks_won[0] + self.state.tricks_won[1];
+        if done_after > done_before {
+            if let Some(trick) = view::completed_tricks(&self.state).pop() {
+                events.push(EventRecord::public(Event::TrickWon {
+                    number: done_after,
+                    trick,
+                }));
+            }
+        }
+    }
+
+    fn finish_deal(&mut self, events: &mut Vec<EventRecord>) {
         // Donne passée : aucun contrat (même test que `game_loop::was_passed_out`).
         let voided = self.state.contract.value == 0;
         let scores = if voided {
@@ -241,14 +321,25 @@ impl Match {
         };
         self.scores[0] += scores[0];
         self.scores[1] += scores[1];
-        self.results.push(DealResult {
+        let result = DealResult {
             number: self.deal_number,
-            dealer: seat(self.state.dealer),
+            dealer: self.dealer(),
             voided,
-            scores,
-        });
+            scores: ByTeam::new(scores),
+        };
+        self.results.push(result);
+        events.push(EventRecord::public(Event::DealEnded {
+            result,
+            match_scores: ByTeam::new(self.scores),
+        }));
         self.stage = match match_winner(self.scores).and_then(Team::from_index) {
-            Some(team) => Stage::MatchOver(team),
+            Some(team) => {
+                events.push(EventRecord::public(Event::MatchEnded {
+                    winner: team,
+                    match_scores: ByTeam::new(self.scores),
+                }));
+                Stage::MatchOver(team)
+            }
             None => Stage::DealOver,
         };
     }
@@ -265,6 +356,62 @@ fn deal(rng: &mut SplitMix64, dealer: u8) -> GameState {
     GameState::new(dealer, hands)
 }
 
-fn seat(index: u8) -> Seat {
-    Seat::from_index(index % 4).unwrap_or(Seat::North)
+#[cfg(test)]
+mod tests {
+    use colver_core::card::{card_count, CardIter};
+
+    use super::*;
+
+    /// Même match, mais les cartes cachées pour `seat` (mains des trois autres
+    /// sièges) redistribuées au hasard, tailles de main conservées.
+    fn other_world(m: &Match, seat: Seat, rng: &mut SplitMix64) -> Match {
+        let mut world = m.clone();
+        let others: Vec<usize> = (0..4).filter(|&s| s != seat.index() as usize).collect();
+        let mut pool: Vec<u8> = others.iter().flat_map(|&s| CardIter(m.state.hands[s])).collect();
+        rng.shuffle(&mut pool);
+        let mut cards = pool.into_iter();
+        for &s in &others {
+            let size = card_count(m.state.hands[s]);
+            world.state.hands[s] = cards.by_ref().take(size as usize).map(card_to_bit).fold(0, |a, b| a | b);
+        }
+        world
+    }
+
+    /// T13 : deux mondes qui ne diffèrent que par les cartes cachées d'un siège
+    /// donnent à ce siège la même vue et les mêmes actions légales.
+    #[test]
+    fn views_depend_only_on_own_hand_and_public_information() {
+        let mut rng = SplitMix64::new(0x7E13);
+        let (mut worlds_checked, mut worlds_different) = (0u32, 0u32);
+        for seed in 0..12u64 {
+            let (mut m, _) = Match::create(UPSTREAM_LEGACY, seed).unwrap();
+            for _ in 0..300 {
+                if m.phase() == Phase::MatchOver {
+                    break;
+                }
+                for seat in Seat::ALL {
+                    for _ in 0..2 {
+                        let world = other_world(&m, seat, &mut rng);
+                        worlds_checked += 1;
+                        if world.state.hands != m.state.hands {
+                            worlds_different += 1;
+                        }
+                        assert_eq!(m.observe(seat), world.observe(seat), "fuite pour {seat:?}");
+                        assert_eq!(m.legal_actions(seat), world.legal_actions(seat));
+                    }
+                }
+                let rev = m.revision();
+                if m.phase() == Phase::DealOver {
+                    m.start_next_deal(rev).unwrap();
+                } else {
+                    let seat = m.current_player().unwrap();
+                    let legal = m.legal_actions(seat);
+                    let action = legal[rng.below(legal.len() as u64) as usize];
+                    m.apply_action(seat, action, rev).unwrap();
+                }
+            }
+        }
+        assert!(worlds_checked > 10_000, "{worlds_checked}");
+        assert!(worlds_different * 10 > worlds_checked * 8, "{worlds_different}/{worlds_checked}");
+    }
 }
