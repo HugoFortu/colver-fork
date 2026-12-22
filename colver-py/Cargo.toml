@@ -16,3 +16,9 @@ colver-core = { path = "../colver-core", features = ["parallel"] }
 pyo3 = { version = "0.22", features = ["extension-module", "abi3-py310"] }
 numpy = "0.22"
 rand = "0.8"
+# Contrat de session (SES-06) : bots compris (feature par défaut).
+colver-session = { path = "../colver-session" }
+# Conversion à la frontière : les objets du contrat passent en Python au format
+# du schéma JSON v1 (`colver-session/schema/`), déjà dérivé par serde.
+serde = "1"
+serde_json = "1"

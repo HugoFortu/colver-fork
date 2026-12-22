@@ -107,6 +107,15 @@ et ne contient jamais d'information privée ; l'interface traduit le **code**. C
 `UNSUPPORTED_RULESET`, `SNAPSHOT_INCOMPATIBLE`, `INVALID_SNAPSHOT` (ces deux derniers ne concernent
 que le serveur).
 
+## Depuis Python
+
+`colver.session` (crate `colver-py`, SES-06) expose `Match`, `Transition`, `Bot` et
+`SessionError`. Les objets y ont exactement la forme décrite ici (`dict`, `list`, `str`, `int`) ;
+un refus lève `SessionError`, dont `code` et `message` suivent la section « Erreurs ». Une action
+ou une opération mal formée est refusée avec `INVALID_ACTION`, un snapshot mal formé avec
+`INVALID_SNAPSHOT`. `Bot.decide` libère le GIL pendant le calcul. Exemple complet :
+`scripts/session_demo.py`.
+
 ## Versionnage
 
 `schema_version` vaut `1`. Sont **compatibles**, sans changement de version : ajouter une valeur à
