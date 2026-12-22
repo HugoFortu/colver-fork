@@ -4,6 +4,8 @@ use numpy::PyArray1;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
+mod session;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -1982,6 +1984,7 @@ fn _colver(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hand_from_class_id_trump, m)?)?;
     m.add_function(wrap_pyfunction!(hand_code, m)?)?;
     m.add_function(wrap_pyfunction!(matadors, m)?)?;
+    session::register(m)?;
     m.add("NUM_HAND_CLASSES", hand_class::NUM_HAND_CLASSES)?;
     m.add("NUM_HAND_CLASSES_TRUMP", hand_class::NUM_HAND_CLASSES_TRUMP)?;
     // Empreinte des sources playgen/engine de *ce* binaire — donc de celles du

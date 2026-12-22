@@ -65,6 +65,7 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | Régénérer le corpus | `COLVER_REGEN_LEGACY_CORPUS=1 cargo test -p colver-core --test legacy_corpus` | **seulement** si le changement sous `upstream_legacy` est voulu et justifié |
 | Benchmark | `cargo run -p colver-core --bin bench --release` | à lancer si `GameState`, `play` ou `search` change |
 | Bindings Python | `python3.13 -m venv .venv && .venv/bin/pip install -e .` | via Maturin ; Python ≥ 3.10 |
+| Tests Python de la session | `.venv/bin/pip install -e . pytest && .venv/bin/python -m pytest tests/test_session.py` | ~5 s ; liaison `colver.session` (SES-06), dont un test de concurrence qui exige une roue release |
 | À éviter | `cargo build -p colver-py` | échoue à l'édition de liens sur macOS ; passer par Maturin |
 
 Ne jamais annoncer un test comme réussi sans l'avoir exécuté. Si une commande ne peut pas tourner,
@@ -79,7 +80,7 @@ le dire et donner la sortie.
 | `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs` | `Player`, `AgentSpec` (TOML), boucle de match, sources de mondes |
 | `colver-session/` | contrat de session : `Match` validé, vues filtrées, événements, snapshot et rejeu, bots (`Bot`), types lisibles, erreurs stables, conversion vers les indices du moteur ; exemples JSON de référence dans `schema/` |
 | `colver-core/src/{bid,dmc,belief,playgen}/` | observations, réseaux, inférence CPU, entraînement (feature `dmc_train`) |
-| `colver-py/`, `python/colver/` | bindings PyO3 et paquet Python |
+| `colver-py/`, `python/colver/` | bindings PyO3 et paquet Python ; `colver.session` expose le contrat de session (`colver-py/src/session.rs`, tests `tests/test_session.py`) |
 | `colver-wasm/` | binding navigateur |
 | `arena/` | specs TOML de bots et arène |
 | `docs/` | règles, audit, analyses, recherche |

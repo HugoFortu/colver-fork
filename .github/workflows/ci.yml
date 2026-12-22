@@ -70,3 +70,11 @@ jobs:
           n=$(unzip -l "$whl" | grep -c 'colver/web' || true)
           echo "fichiers colver/web dans la roue : $n"
           [ "$n" -eq 0 ]
+      # Liaison Python du contrat de session (SES-06) : partie complète, refus,
+      # vues filtrées, snapshot, bots, GIL libéré, stubs. Sur la roue release
+      # construite ci-dessus, la seule qui ait des temps de calcul réalistes.
+      - name: Tests Python du contrat de session
+        run: |
+          set -euo pipefail
+          pip install dist/*.whl pytest
+          pytest tests/test_session.py -q -p no:cacheprovider
