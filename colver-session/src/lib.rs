@@ -12,6 +12,9 @@
 //! [`Match::observe`] (SES-03) donne la vue filtrée d'un siège, et chaque
 //! opération acceptée renvoie ses [`Event`]s, publics ou privés.
 //!
+//! [`Match::snapshot`] et [`Match::restore`] (SES-04) sauvegardent et reprennent un
+//! match ; [`Match::replay`] rejoue un journal d'[`Operation`]s depuis la graine.
+//!
 //! SES-01 pose le vocabulaire du schéma JSON versionné ([`SCHEMA_VERSION`]) :
 //! cartes (`"JH"`), sièges (`"south"`), équipes (`"ns"`), phases, actions
 //! (`{"type":"play_card","card":"JH"}`) et codes d'erreur stables. Les exemples de
@@ -30,14 +33,16 @@ mod event;
 pub mod legacy;
 mod rng;
 mod session;
+mod snapshot;
 mod types;
 mod view;
 
 pub use error::{ErrorCode, SessionError};
 pub use event::{Audience, Event, EventRecord, Transition};
 pub use session::{Match, UPSTREAM_LEGACY};
+pub use snapshot::{Operation, SeatHands, TrustedSnapshot, ENGINE, SNAPSHOT_VERSION};
 pub use view::{
-    BeloteView, BidRecord, BySeat, ByTeam, CoincheLevel, ContractView, DealResult, PlayedCard,
+    BeloteView, SeatAction, BySeat, ByTeam, CoincheLevel, ContractView, DealResult, PlayedCard,
     PlayerView, TrickView,
 };
 pub use types::{Action, Card, Contract, ParseCardError, Phase, Rank, Seat, Suit, Team, Trump};

@@ -13,6 +13,8 @@ Les fichiers de `v1/` sont des **exemples de référence** : les tests de la cra
 | `v1/errors.json` | chaque code d'erreur stable et son message |
 | `v1/view.json` | une vue de joueur pendant le jeu, tirée d'une partie réelle |
 | `v1/events.json` | un enregistrement de chaque type d'événement, avec ses destinataires |
+| `v1/operations.json` | les opérations du journal d'une partie |
+| `v1/snapshot.json` | un snapshot de confiance (**serveur seulement**) |
 
 ## Conventions
 
@@ -80,12 +82,30 @@ seulement).
 
 Aucun événement public ne contient une carte non jouée. `hand_dealt` est le seul événement privé.
 
+## Journal et snapshot (côté serveur)
+
+Le **journal** d'une partie est la suite de ses opérations acceptées :
+`{"op":"action","seat":"south","action":{…}}` ou `{"op":"start_next_deal"}`. Rejoué dans l'ordre
+depuis la graine (`Match::replay`), il redonne exactement le même match.
+
+Le **snapshot de confiance** (`Match::snapshot`, `Match::restore`) sert à reprendre une partie après
+un redémarrage. Il contient la version du format (`snapshot_version`), le moteur qui l'a produit
+(`engine`, informatif), le profil, la révision, l'état du générateur (`rng_state`, en chaîne
+décimale), le numéro et le donneur de la donne en cours, les **mains au début de cette donne**, ses
+actions, et les donnes précédentes. La restauration rejoue les actions de la donne par le chemin
+validé : un snapshot incohérent est refusé (`INVALID_SNAPSHOT`), une autre version de format aussi
+(`SNAPSHOT_INCOMPATIBLE`).
+
+Le snapshot et la graine ne sont **jamais** envoyés à un client : ils révèlent toutes les mains,
+présentes et futures.
+
 ## Erreurs
 
 `{"code":"NOT_YOUR_TURN","message":"it is not this seat's turn"}`. Le message est fixé par le code
 et ne contient jamais d'information privée ; l'interface traduit le **code**. Codes v1 :
 `NOT_YOUR_TURN`, `INVALID_ACTION`, `WRONG_PHASE`, `STALE_REVISION`, `MATCH_OVER`,
-`UNSUPPORTED_RULESET`.
+`UNSUPPORTED_RULESET`, `SNAPSHOT_INCOMPATIBLE`, `INVALID_SNAPSHOT` (ces deux derniers ne concernent
+que le serveur).
 
 ## Versionnage
 

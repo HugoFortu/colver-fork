@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "description": "Snapshot de confiance pendant la deuxième donne d'une partie réelle (graine 2027). Il contient toutes les mains et l'état du générateur : il ne quitte jamais le serveur.",
+  "examples": [
+    {
+      "snapshot_version": 1,
+      "engine": "colver-session 0.1.0",
+      "ruleset": "upstream_legacy",
+      "revision": 50,
+      "rng_state": "17268758816398545174",
+      "deal_number": 2,
+      "dealer": "east",
+      "hands": {
+        "north": [
+          "8S",
+          "JS",
+          "QS",
+          "JH",
+          "7D",
+          "9D",
+          "9C",
+          "KC"
+        ],
+        "east": [
+          "AS",
+          "7H",
+          "10H",
+          "AH",
+          "QD",
+          "7C",
+          "JC",
+          "10C"
+        ],
+        "south": [
+          "KS",
+          "8H",
+          "QH",
+          "KH",
+          "JD",
+          "10D",
+          "AD",
+          "QC"
+        ],
+        "west": [
+          "7S",
+          "9S",
+          "10S",
+          "9H",
+          "8D",
+          "KD",
+          "8C",
+          "AC"
+        ]
+      },
+      "actions": [
+        {
+          "seat": "south",
+          "action": {
+            "type": "pass"
+          }
+        },
+        {
+          "seat": "west",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "points",
+              "value": 80,
+              "trump": "spades"
+            }
+          }
+        },
+        {
+          "seat": "north",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "points",
+              "value": 120,
+              "trump": "diamonds"
+            }
+          }
+        },
+        {
+          "seat": "east",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "points",
+              "value": 150,
+              "trump": "diamonds"
+            }
+          }
+        },
+        {
+          "seat": "south",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "points",
+              "value": 160,
+              "trump": "hearts"
+            }
+          }
+        },
+        {
+          "seat": "west",
+          "action": {
+            "type": "bid",
+            "contract": {
+              "kind": "capot",
+              "trump": "hearts"
+            }
+          }
+        },
+        {
+          "seat": "north",
+          "action": {
+            "type": "pass"
+          }
+        },
+        {
+          "seat": "east",
+          "action": {
+            "type": "pass"
+          }
+        },
+        {
+          "seat": "south",
+          "action": {
+            "type": "pass"
+          }
+        },
+        {
+          "seat": "south",
+          "action": {
+            "type": "play_card",
+            "card": "JD"
+          }
+        },
+        {
+          "seat": "west",
+          "action": {
+            "type": "play_card",
+            "card": "KD"
+          }
+        },
+        {
+          "seat": "north",
+          "action": {
+            "type": "play_card",
+            "card": "9D"
+          }
+        }
+      ],
+      "previous_deals": [
+        {
+          "number": 1,
+          "dealer": "north",
+          "voided": false,
+          "scores": {
+            "ns": 0,
+            "ew": 412
+          }
+        }
+      ]
+    }
+  ]
+}

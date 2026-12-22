@@ -18,6 +18,12 @@ impl SplitMix64 {
         SplitMix64 { state: seed }
     }
 
+    /// État courant, pour le snapshot : `SplitMix64::new(rng.state())` reprend
+    /// exactement là où `rng` en était.
+    pub(crate) fn state(self) -> u64 {
+        self.state
+    }
+
     pub(crate) fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;

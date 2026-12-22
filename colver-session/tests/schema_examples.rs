@@ -3,8 +3,9 @@
 
 use colver_session::legacy::LegacyAction;
 use colver_session::{
-    Action, Audience, Card, CoincheLevel, Contract, ErrorCode, Event, EventRecord, Phase,
-    PlayerView, SessionError, Seat, Suit, Team, Trump, SCHEMA_VERSION,
+    Action, Audience, Card, CoincheLevel, Contract, ErrorCode, Event, EventRecord, Match,
+    Operation, Phase, PlayerView, SessionError, Seat, Suit, Team, Trump, TrustedSnapshot,
+    SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -16,6 +17,8 @@ const CARDS: &str = include_str!("../schema/v1/cards.json");
 const VOCABULARY: &str = include_str!("../schema/v1/vocabulary.json");
 const VIEW: &str = include_str!("../schema/v1/view.json");
 const EVENTS: &str = include_str!("../schema/v1/events.json");
+const SNAPSHOT: &str = include_str!("../schema/v1/snapshot.json");
+const OPERATIONS: &str = include_str!("../schema/v1/operations.json");
 
 fn load(text: &str) -> Value {
     let doc: Value = serde_json::from_str(text).expect("JSON valide");
@@ -162,4 +165,22 @@ fn malformed_json_is_rejected() {
     assert!(serde_json::from_str::<Seat>(r#""North""#).is_err());
     assert!(serde_json::from_str::<Seat>("0").is_err());
     assert!(serde_json::from_str::<ErrorCode>(r#""not_your_turn""#).is_err());
+}
+
+#[test]
+fn snapshot_example_round_trips_and_restores() {
+    let doc = load(SNAPSHOT);
+    let snapshots: Vec<TrustedSnapshot> = list(&doc, "examples");
+    for snapshot in &snapshots {
+        let m = Match::restore(snapshot).expect("l'exemple de snapshot se restaure");
+        assert_eq!(&m.snapshot(), snapshot);
+    }
+}
+
+#[test]
+fn operation_examples_round_trip_and_cover_every_operation() {
+    let doc = load(OPERATIONS);
+    let ops: Vec<Operation> = list(&doc, "examples");
+    assert!(ops.iter().any(|o| matches!(o, Operation::Action { .. })));
+    assert!(ops.iter().any(|o| matches!(o, Operation::StartNextDeal)));
 }

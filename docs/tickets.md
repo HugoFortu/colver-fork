@@ -153,7 +153,10 @@ deux threads sont plus rapides qu'en série.
 sérialisation canonique et empreinte. Dans `GameState`, seulement un identifiant compact (1–2 octets)
 vers une table statique, pour rester sous 96 octets et compatible avec la copie brute de `colver-py`.  
 **Acceptation** : corpus T-004 identique ; benchmark sans régression au-delà du bruit mesuré (plusieurs passes, voir audit) ; combinaison non prévue rejetée avec erreur explicite.  
-**Tests** : validation des profils ; stabilité de l'empreinte ; assert de taille de `GameState`.
+**Tests** : validation des profils ; stabilité de l'empreinte ; assert de taille de `GameState`.  
+**Suite de SES-04** : ajouter l'empreinte du profil au snapshot de confiance (`SNAPSHOT_VERSION`
+incrémenté) et refuser la restauration si elle ne correspond plus. SES-04 ne stocke que
+l'identifiant du profil, faute d'empreinte définie avant ce ticket.
 
 ### RUL-02 · Politique de score et `ScoreBreakdown` — M
 **Dépend de** : RUL-01.  
