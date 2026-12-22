@@ -15,7 +15,7 @@ use crate::event::{Event, EventRecord, Transition};
 use crate::legacy::LegacyAction;
 use crate::rng::SplitMix64;
 use crate::types::{Action, Card, Phase, Seat, Team};
-use crate::view::{self, BidRecord, ByTeam, DealResult, PlayerView};
+use crate::view::{self, SeatAction, ByTeam, DealResult, PlayerView};
 use crate::SCHEMA_VERSION;
 
 /// Identifiant du seul profil accepté pour l'instant. Les profils maison
@@ -24,7 +24,7 @@ pub const UPSTREAM_LEGACY: &str = "upstream_legacy";
 
 /// Étape du match, au-dessus de l'état de donne du moteur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
+pub(crate) enum Stage {
     /// Une donne est en cours (enchères ou jeu).
     InDeal,
     /// La donne est finie ; l'hôte appelle [`Match::start_next_deal`].
@@ -41,15 +41,18 @@ enum Stage {
 /// ([`Transition::events_for`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Match {
-    rng: SplitMix64,
-    state: GameState,
-    stage: Stage,
-    revision: u64,
-    scores: [i32; 2],
-    deal_number: u32,
-    results: Vec<DealResult>,
-    /// Paroles de la donne en cours (le moteur ne garde que la dernière enchère).
-    bids: Vec<BidRecord>,
+    pub(crate) rng: SplitMix64,
+    pub(crate) state: GameState,
+    pub(crate) stage: Stage,
+    pub(crate) revision: u64,
+    pub(crate) scores: [i32; 2],
+    pub(crate) deal_number: u32,
+    pub(crate) results: Vec<DealResult>,
+    /// Mains au début de la donne en cours (pour le snapshot).
+    pub(crate) deal_hands: [u32; 4],
+    /// Actions acceptées de la donne en cours, dans l'ordre : paroles publiques
+    /// (le moteur ne garde que la dernière enchère) et journal du snapshot.
+    pub(crate) deal_actions: Vec<SeatAction>,
 }
 
 impl Match {
@@ -72,7 +75,8 @@ impl Match {
             scores: [0, 0],
             deal_number: 1,
             results: Vec::new(),
-            bids: Vec::new(),
+            deal_hands: state.hands,
+            deal_actions: Vec::new(),
         };
         let transition = Transition {
             revision: 0,
@@ -172,7 +176,12 @@ impl Match {
             current_player: self.current_player(),
             own_hand: self.hand(seat),
             hand_sizes: view::hand_sizes(state),
-            bids: self.bids.clone(),
+            bids: self
+                .deal_actions
+                .iter()
+                .copied()
+                .filter(|a| !matches!(a.action, Action::PlayCard { .. }))
+                .collect(),
             contract: view::contract_view(state),
             current_trick: view::current_trick(state),
             last_trick: view::completed_tricks(state).pop(),
@@ -222,8 +231,8 @@ impl Match {
         let before = self.state;
         self.state.step(index);
         let mut events = vec![EventRecord::public(Event::PlayerActed { seat, action })];
+        self.deal_actions.push(SeatAction { seat, action });
         if in_bidding {
-            self.bids.push(BidRecord { seat, action });
             if self.state.phase == CorePhase::Playing {
                 if let Some(contract) = view::contract_view(&self.state) {
                     events.push(EventRecord::public(Event::ContractSet { contract }));
@@ -253,7 +262,8 @@ impl Match {
         self.state = deal(&mut self.rng, dealer);
         self.stage = Stage::InDeal;
         self.deal_number += 1;
-        self.bids.clear();
+        self.deal_hands = self.state.hands;
+        self.deal_actions.clear();
         self.revision += 1;
         Ok(Transition {
             revision: self.revision,
@@ -346,7 +356,7 @@ impl Match {
 }
 
 /// Mélange les 32 cartes et en donne 8 à chaque siège.
-fn deal(rng: &mut SplitMix64, dealer: u8) -> GameState {
+pub(crate) fn deal(rng: &mut SplitMix64, dealer: u8) -> GameState {
     let mut cards: [u8; NUM_CARDS] = core::array::from_fn(|i| i as u8);
     rng.shuffle(&mut cards);
     let mut hands = [0u32; 4];

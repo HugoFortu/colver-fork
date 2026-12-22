@@ -24,6 +24,14 @@
     {
       "code": "UNSUPPORTED_RULESET",
       "message": "this ruleset is not supported"
+    },
+    {
+      "code": "SNAPSHOT_INCOMPATIBLE",
+      "message": "this snapshot format version is not supported"
+    },
+    {
+      "code": "INVALID_SNAPSHOT",
+      "message": "this snapshot is inconsistent or corrupted"
     }
   ]
 }

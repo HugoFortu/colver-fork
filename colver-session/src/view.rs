@@ -80,9 +80,9 @@ pub struct TrickView {
     pub winner: Option<Seat>,
 }
 
-/// Une parole de la donne en cours.
+/// Une action et le siège qui l'a faite (parole dans `bids`, ou action du journal d'une donne).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct BidRecord {
+pub struct SeatAction {
     pub seat: Seat,
     pub action: Action,
 }
@@ -128,7 +128,7 @@ pub struct PlayerView {
     pub own_hand: Vec<Card>,
     pub hand_sizes: BySeat,
     /// Paroles de la donne en cours, dans l'ordre.
-    pub bids: Vec<BidRecord>,
+    pub bids: Vec<SeatAction>,
     pub contract: Option<ContractView>,
     /// Pli en cours pendant le jeu (éventuellement vide, avec son meneur).
     pub current_trick: Option<TrickView>,

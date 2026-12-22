@@ -24,16 +24,22 @@ pub enum ErrorCode {
     MatchOver,
     /// Le profil de règles demandé n'est pas pris en charge.
     UnsupportedRuleset,
+    /// Snapshot d'une version de format que cette crate ne sait pas lire.
+    SnapshotIncompatible,
+    /// Snapshot incohérent ou corrompu (mains, journal, scores…).
+    InvalidSnapshot,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 6] = [
+    pub const ALL: [ErrorCode; 8] = [
         ErrorCode::NotYourTurn,
         ErrorCode::InvalidAction,
         ErrorCode::WrongPhase,
         ErrorCode::StaleRevision,
         ErrorCode::MatchOver,
         ErrorCode::UnsupportedRuleset,
+        ErrorCode::SnapshotIncompatible,
+        ErrorCode::InvalidSnapshot,
     ];
 
     /// Le code tel qu'il apparaît dans le JSON (`"NOT_YOUR_TURN"`).
@@ -45,6 +51,8 @@ impl ErrorCode {
             ErrorCode::StaleRevision => "STALE_REVISION",
             ErrorCode::MatchOver => "MATCH_OVER",
             ErrorCode::UnsupportedRuleset => "UNSUPPORTED_RULESET",
+            ErrorCode::SnapshotIncompatible => "SNAPSHOT_INCOMPATIBLE",
+            ErrorCode::InvalidSnapshot => "INVALID_SNAPSHOT",
         }
     }
 
@@ -57,6 +65,8 @@ impl ErrorCode {
             ErrorCode::StaleRevision => "the expected revision is stale; resynchronize",
             ErrorCode::MatchOver => "the match is over",
             ErrorCode::UnsupportedRuleset => "this ruleset is not supported",
+            ErrorCode::SnapshotIncompatible => "this snapshot format version is not supported",
+            ErrorCode::InvalidSnapshot => "this snapshot is inconsistent or corrupted",
         }
     }
 }
