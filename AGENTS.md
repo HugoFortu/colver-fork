@@ -60,7 +60,7 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
 | Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 384 passés, 53 ignorés (dont un doctest), corpus compris |
 | Test ciblé | `cargo test -p colver-core <filtre>` | à préférer pendant le développement |
-| Tests de la session | `cargo test -p colver-session` | quelques secondes ; schéma JSON, conversion vers les indices du moteur, match validé, vues filtrées et événements, snapshot et rejeu, fuzzing |
+| Tests de la session | `cargo test -p colver-session` | ~20 s ; schéma JSON, conversion, match validé, vues et événements, snapshot et rejeu, bots (feature `bots`, par défaut), fuzzing |
 | Corpus `upstream_legacy` | `cargo test -p colver-core --test legacy_corpus` | ~5 s ; 1 000 donnes aléatoires, 300 heuristiques, 12 solveur DD |
 | Régénérer le corpus | `COLVER_REGEN_LEGACY_CORPUS=1 cargo test -p colver-core --test legacy_corpus` | **seulement** si le changement sous `upstream_legacy` est voulu et justifié |
 | Benchmark | `cargo run -p colver-core --bin bench --release` | à lancer si `GameState`, `play` ou `search` change |
@@ -77,7 +77,7 @@ le dire et donner la sortie.
 | `colver-core/src/engine/` | cartes (bitset 32 bits), état, enchères, légalité, plis, score, CFN |
 | `colver-core/src/search/` | solveur DD, déterminisation, IS-DD, IS-MCTS |
 | `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs` | `Player`, `AgentSpec` (TOML), boucle de match, sources de mondes |
-| `colver-session/` | contrat de session : `Match` validé, vues filtrées, événements, snapshot et rejeu, types lisibles, erreurs stables, conversion vers les indices du moteur ; exemples JSON de référence dans `schema/` |
+| `colver-session/` | contrat de session : `Match` validé, vues filtrées, événements, snapshot et rejeu, bots (`Bot`), types lisibles, erreurs stables, conversion vers les indices du moteur ; exemples JSON de référence dans `schema/` |
 | `colver-core/src/{bid,dmc,belief,playgen}/` | observations, réseaux, inférence CPU, entraînement (feature `dmc_train`) |
 | `colver-py/`, `python/colver/` | bindings PyO3 et paquet Python |
 | `colver-wasm/` | binding navigateur |

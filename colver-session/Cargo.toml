@@ -13,5 +13,11 @@ colver-core = { path = "../colver-core", default-features = false }
 # Exigé par SES-01 (schéma JSON). Ajouté ici et pas au cœur, qui reste sans serde.
 serde = { version = "1", features = ["derive"] }
 
+[features]
+# Les bots ont besoin du hasard et des agents du cœur (feature `rand`). Sans
+# eux, la session reste compilable sur le cœur minimal, sans aucune dépendance.
+default = ["bots"]
+bots = ["colver-core/rand"]
+
 [dev-dependencies]
 serde_json = "1"
