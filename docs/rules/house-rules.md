@@ -28,6 +28,26 @@ Quand une règle de jeu ou de score n'est pas spécifiée ici, ou laisse un dout
 
 Toute règle ajoutée ainsi est écrite dans ce document avec sa source, et signalée au propriétaire, qui peut la changer. Elle n'est jamais appliquée silencieusement dans le code sans être écrite ici.
 
+### 1.2 Options par profil (RUL-01)
+
+Options qu'un match peut choisir à sa création. Toute autre combinaison est refusée avec une erreur
+qui nomme l'option, jamais ignorée (cahier §4.2). La configuration est fixe pour tout le match.
+
+| Profil | Suites/carrés | TA/SA | Générale | Score cible |
+|---|---|---|---|---|
+| upstream_legacy | non | non | non | 2000 seulement |
+| house_coinche | oui (défaut) ou non | oui (défaut) ou non | oui (défaut) ou non | 501, 701, 1000 (défaut), 1500, 2000 |
+| house_contree | non | non | ⚠ oui (défaut) ou non | idem |
+| house_classic | non | non | non | idem |
+| house_classic_announcements | oui (imposé) | non | non | idem |
+
+Sources : tableau du §1 (suites/carrés « activés par défaut » en coinche, « désactivés par défaut »
+en contrée et classique ; modes et contrats par famille), ARB-06 (ni TA/SA ni annonces en contrée
+maison), cahier §4.2 (options d'interface : cible, suites/carrés, TA/SA, générale ; pas de TA/SA ni
+de générale en classique ; cibles « 1000 par défaut, 501/701/1500/2000 disponibles », lue comme une liste fermée malgré le « notamment » du §1). En classique, avec ou sans annonces sont deux profils distincts plutôt
+qu'une option. ⚠ Générale en contrée : le §1 la liste parmi les contrats et ARB-06 lui donne une
+prime, sans dire si elle est désactivable ; retenue comme option activée par défaut, comme en coinche.
+
 ## 2. Distribution et valeur
 
 Quatre joueurs, deux équipes opposées, 32 cartes uniques. Sens horaire, donneur initial aléatoire, rotation à gauche à chaque donne y compris annulée, première parole et premier pli à gauche du donneur (proposition de référence ; voir ARB-07 pour générale). Coinche/contrée : distribution 3 + 2 + 3. Classique : cinq cartes chacun, retourne, premier tour prise/passe pour la couleur retournée ; si tous passent, deuxième tour avec choix d'une autre couleur ou passe. Si tous passent à nouveau, annuler. Le preneur reçoit la retourne et deux cartes, les trois autres trois cartes chacune.

@@ -13,19 +13,24 @@
 
 use colver_core::card::{card_to_bit, ALL_CARDS};
 use colver_core::match_end::match_winner;
+use colver_core::ruleset::{Options, Profile, Ruleset};
 use colver_core::state::GameState;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorCode, SessionError};
 use crate::event::Transition;
 use crate::rng::SplitMix64;
-use crate::session::{Match, Stage, UPSTREAM_LEGACY};
+use crate::session::{Match, Stage};
 use crate::types::{Action, Card, Seat};
 use crate::view::{self, DealResult, SeatAction};
 
 /// Version du format de snapshot. Un snapshot d'une autre version est refusé
 /// (`SNAPSHOT_INCOMPATIBLE`) ; toute évolution du format l'incrémente.
-pub const SNAPSHOT_VERSION: u32 = 1;
+///
+/// v2 (RUL-01) : `ruleset` devient la configuration complète du match et
+/// `ruleset_fingerprint` est ajouté. Aucun snapshot v1 n'a été persisté hors des
+/// tests, d'où un refus plutôt qu'une migration.
+pub const SNAPSHOT_VERSION: u32 = 2;
 
 /// Moteur qui a produit le snapshot, pour le diagnostic.
 pub const ENGINE: &str = concat!("colver-session ", env!("CARGO_PKG_VERSION"));
@@ -50,13 +55,52 @@ impl SeatHands {
     }
 }
 
+/// Configuration des règles d'un match : profil et options (`house-rules.md` §1.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RulesetConfig {
+    pub profile: String,
+    pub target: u16,
+    pub announcements: bool,
+    pub all_trump_no_trump: bool,
+    pub generale: bool,
+}
+
+impl RulesetConfig {
+    pub fn of(ruleset: &Ruleset) -> RulesetConfig {
+        let o = ruleset.options();
+        RulesetConfig {
+            profile: ruleset.profile().name().to_string(),
+            target: o.target,
+            announcements: o.announcements,
+            all_trump_no_trump: o.all_trump_no_trump,
+            generale: o.generale,
+        }
+    }
+
+    /// Règles décrites, si le moteur les accepte.
+    pub fn ruleset(&self) -> Result<Ruleset, SessionError> {
+        let unsupported = || SessionError::new(ErrorCode::UnsupportedRuleset);
+        let profile = Profile::from_name(&self.profile).ok_or_else(unsupported)?;
+        let options = Options {
+            announcements: self.announcements,
+            all_trump_no_trump: self.all_trump_no_trump,
+            generale: self.generale,
+            target: self.target,
+        };
+        Ruleset::new(profile, options).map_err(|_| unsupported())
+    }
+}
+
 /// État complet d'un match, sérialisable, pour reprendre après un redémarrage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedSnapshot {
     pub snapshot_version: u32,
     /// Informatif : la compatibilité se juge sur `snapshot_version`.
     pub engine: String,
-    pub ruleset: String,
+    pub ruleset: RulesetConfig,
+    /// Empreinte des règles au moment du snapshot (`Ruleset::fingerprint`). Si les
+    /// règles du profil ont changé depuis, la restauration est refusée.
+    pub ruleset_fingerprint: String,
     pub revision: u64,
     /// État du générateur, en chaîne décimale (un `u64` ne tient pas dans un
     /// nombre JSON lu en double précision).
@@ -109,7 +153,8 @@ impl Match {
         TrustedSnapshot {
             snapshot_version: SNAPSHOT_VERSION,
             engine: ENGINE.to_string(),
-            ruleset: UPSTREAM_LEGACY.to_string(),
+            ruleset: RulesetConfig::of(&self.ruleset),
+            ruleset_fingerprint: self.ruleset.fingerprint(),
             revision: self.revision,
             rng_state: self.rng.state(),
             deal_number: self.deal_number,
@@ -125,15 +170,17 @@ impl Match {
         }
     }
 
-    /// Restaure un match depuis un snapshot. Refuse un autre format
-    /// (`SNAPSHOT_INCOMPATIBLE`), un autre profil (`UNSUPPORTED_RULESET`) et tout
-    /// snapshot incohérent (`INVALID_SNAPSHOT`), sans jamais paniquer.
+    /// Restaure un match depuis un snapshot. Refuse un autre format ou des règles
+    /// qui ont changé depuis (`SNAPSHOT_INCOMPATIBLE`), un profil que le moteur ne
+    /// joue pas (`UNSUPPORTED_RULESET`) et tout snapshot incohérent
+    /// (`INVALID_SNAPSHOT`), sans jamais paniquer.
     pub fn restore(snapshot: &TrustedSnapshot) -> Result<Match, SessionError> {
         if snapshot.snapshot_version != SNAPSHOT_VERSION {
             return Err(ErrorCode::SnapshotIncompatible.into());
         }
-        if snapshot.ruleset != UPSTREAM_LEGACY {
-            return Err(ErrorCode::UnsupportedRuleset.into());
+        let ruleset = snapshot.ruleset.ruleset()?;
+        if snapshot.ruleset_fingerprint != ruleset.fingerprint() {
+            return Err(ErrorCode::SnapshotIncompatible.into());
         }
         let invalid = || SessionError::new(ErrorCode::InvalidSnapshot);
 
@@ -179,9 +226,11 @@ impl Match {
             return Err(invalid());
         }
 
+        let mut state = GameState::new(snapshot.dealer.index(), hands);
+        state.ruleset = ruleset.id();
         let mut m = Match {
             rng: SplitMix64::new(snapshot.rng_state),
-            state: GameState::new(snapshot.dealer.index(), hands),
+            state,
             stage: Stage::InDeal,
             revision: snapshot.revision - replayed,
             scores,
@@ -189,6 +238,7 @@ impl Match {
             results: previous.clone(),
             deal_hands: hands,
             deal_actions: Vec::with_capacity(snapshot.actions.len()),
+            ruleset,
         };
         // Rejeu validé de la donne en cours : la moindre action illégale invalide le snapshot.
         for a in &snapshot.actions {

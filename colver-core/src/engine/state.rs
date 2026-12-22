@@ -1,4 +1,5 @@
 use crate::card::*;
+use crate::ruleset::RulesetId;
 
 /// Phase of the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +103,10 @@ pub struct GameState {
     pub current_player: u8,
     pub phase: Phase,
     pub dealer: u8,
-    _pad: u8,
+    /// Règles de la donne (RUL-01) : identifiant d'un octet vers la table statique
+    /// de `ruleset`. Il occupe l'ancien octet de remplissage, qui valait 0 :
+    /// `upstream_legacy` vaut 0, donc l'état historique est inchangé octet pour octet.
+    pub ruleset: RulesetId,
     /// Bitmask of all cards played this deal.
     pub played_cards: CardSet,
 
@@ -146,7 +150,7 @@ impl GameState {
             current_player: first_bidder,
             phase: Phase::Bidding,
             dealer,
-            _pad: 0,
+            ruleset: RulesetId::UPSTREAM_LEGACY,
             played_cards: 0,
             voids: [0; 4],
             belote: [0; 2],
@@ -199,7 +203,7 @@ impl GameState {
             current_player: first,
             phase: Phase::Playing,
             dealer,
-            _pad: 0,
+            ruleset: RulesetId::UPSTREAM_LEGACY,
             played_cards: 0,
             voids: [0; 4],
             belote: [0; 2],
@@ -266,6 +270,27 @@ mod tests {
             "GameState is {} bytes, must be <= 96",
             core::mem::size_of::<GameState>()
         );
+    }
+
+    /// L'identifiant de règles occupe l'ancien octet de remplissage (décalage 38),
+    /// à 0 pour `upstream_legacy` : les octets bruts de `colver-py`
+    /// (`get_state_bytes`/`set_state_bytes`) gardent leur disposition et leur valeur.
+    #[test]
+    fn test_ruleset_id_takes_the_old_padding_byte() {
+        assert_eq!(core::mem::size_of::<GameState>(), 84);
+        assert_eq!(core::mem::offset_of!(GameState, ruleset), 38);
+        assert_eq!(core::mem::offset_of!(GameState, played_cards), 40);
+        let hands = [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000];
+        for state in [GameState::new(2, hands), GameState::setup_dd(1, hands, 3)] {
+            assert_eq!(state.ruleset, RulesetId::UPSTREAM_LEGACY);
+            let bytes: &[u8] = unsafe {
+                core::slice::from_raw_parts(
+                    &state as *const GameState as *const u8,
+                    core::mem::size_of::<GameState>(),
+                )
+            };
+            assert_eq!(bytes[38], 0);
+        }
     }
 
     #[test]
