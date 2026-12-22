@@ -1,0 +1,444 @@
+//! Bots dans la session (feature `bots`).
+//!
+//! Un [`Bot`] occupe un siège et produit une action pour ce siège à partir du
+//! [`Match`]. Il garantit trois choses :
+//!
+//! 1. **Information cachée.** Le joueur de `colver-core` ne reçoit jamais les
+//!    vraies mains adverses : les cartes cachées pour son siège sont remplacées
+//!    par une répartition canonique qui ne dépend que de l'information publique
+//!    (tailles des mains, cartes jouées). Un bot qui lirait les mains adverses
+//!    lirait des cartes sans rapport avec la partie.
+//! 2. **Pas de blocage.** Le joueur principal décide dans un fil séparé, sous une
+//!    échéance ferme. Au-delà, ou en cas d'erreur, de panique ou d'action
+//!    illégale, le bot de secours heuristique répond ; s'il échoue lui aussi, la
+//!    première action légale est jouée.
+//! 3. **Jamais de réseau.** Une spec qui demande des mondes au sidecar HTTP est
+//!    refusée : le bot démarre alors sur son seul secours, et le dit.
+//!
+//! Chaque joueur observe toutes les actions de la donne (règle de `docs/agents.md`).
+//! Le bot les rattrape lui-même depuis le journal du match : l'hôte n'a rien à lui
+//! transmettre, et un bot créé après une restauration se remet à jour seul.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use colver_core::agent::spec::WorldSourceKind;
+use colver_core::agent::{AgentError, AgentSpec, MatchContext, Player};
+use colver_core::card::{card_to_bit, CardIter, CardSet};
+use colver_core::state::GameState;
+
+use crate::error::{ErrorCode, SessionError};
+use crate::legacy::LegacyAction;
+use crate::session::{Match, Stage};
+use crate::types::{Action, Seat};
+
+/// Spec du bot de secours : heuristiques d'enchères et de jeu, sans modèle ni réseau.
+pub const FALLBACK_SPEC: &str = "[bid]\nstrategy = \"heuristic\"\n[play]\nmethod = \"heuristic\"\n";
+
+/// Pourquoi le bot n'a pas joué le coup de son joueur principal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FallbackReason {
+    /// Pas de joueur principal (spec invalide, modèle absent, sidecar refusé…).
+    NoPrimary(String),
+    /// Échéance dépassée.
+    Timeout,
+    /// Le joueur principal a renvoyé une erreur.
+    Error(String),
+    /// Le joueur principal a paniqué.
+    Panic,
+    /// Le joueur principal a proposé une action illégale.
+    IllegalAction,
+}
+
+/// Qui a choisi l'action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecisionSource {
+    /// Une seule action légale : jouée sans consulter de joueur.
+    Forced,
+    /// Le joueur principal.
+    Primary,
+    /// Le bot de secours heuristique.
+    Fallback(FallbackReason),
+    /// Dernier recours : la première action légale.
+    FirstLegal(FallbackReason),
+}
+
+/// Décision d'un bot : une action légale pour son siège.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotDecision {
+    pub action: Action,
+    pub source: DecisionSource,
+    pub elapsed: Duration,
+}
+
+/// Un joueur du moteur et ce qu'il a déjà observé de la donne en cours.
+struct Tracked {
+    player: Box<dyn Player>,
+    ctx: MatchContext,
+    /// Donne observée (numéro dans le match) et nombre d'actions déjà vues.
+    deal: u32,
+    seen: usize,
+}
+
+impl Tracked {
+    fn new(player: Box<dyn Player>) -> Tracked {
+        Tracked {
+            player,
+            ctx: MatchContext::new(0),
+            deal: 0,
+            seen: 0,
+        }
+    }
+
+    /// Rattrape les actions de la donne en cours que le joueur n'a pas encore observées.
+    fn sync(&mut self, m: &Match, viewer: Seat) {
+        let start = GameState::new(m.state.dealer, m.deal_hands);
+        if self.deal != m.deal_number || self.seen > m.deal_actions.len() {
+            self.player.init_deal(&masked(&start, viewer, None));
+            self.ctx = MatchContext::new(m.state.dealer);
+            self.deal = m.deal_number;
+            self.seen = 0;
+        }
+        let mut real = start;
+        for (k, record) in m.deal_actions.iter().enumerate() {
+            let Some(index) = engine_index(record.action) else { break };
+            if k >= self.seen {
+                let forced = match record.action {
+                    Action::PlayCard { card } => Some((record.seat, card.index())),
+                    _ => None,
+                };
+                let before = masked(&real, viewer, forced);
+                self.player.observe(&before, record.seat.index(), index);
+                self.ctx.track(&before, index);
+            }
+            real.step(index);
+        }
+        self.seen = m.deal_actions.len();
+        self.ctx.scores = m.scores;
+    }
+
+    /// Décision du joueur sur la position masquée courante.
+    fn decide(&mut self, m: &Match, seat: Seat) -> Result<u8, AgentError> {
+        self.sync(m, seat);
+        let state = masked(&m.state, seat, None);
+        self.player.action(&state, &self.ctx)
+    }
+}
+
+/// La position telle qu'un siège a le droit de la connaître : sa main réelle,
+/// toute l'information publique réelle, et pour les trois autres sièges une
+/// répartition canonique des cartes qu'il ne voit pas (les plus petits indices
+/// d'abord, dans l'ordre des sièges, tailles de main conservées).
+///
+/// `forced` place une carte dans la main d'un autre siège : celle qu'il est sur
+/// le point de jouer, pour que la position observée reste jouable.
+pub(crate) fn masked(state: &GameState, viewer: Seat, forced: Option<(Seat, u8)>) -> GameState {
+    let v = viewer.index() as usize;
+    let mut out = *state;
+    let mut pool: CardSet = 0;
+    let mut need = [0usize; 4];
+    for s in (0..4).filter(|&s| s != v) {
+        pool |= state.hands[s];
+        need[s] = state.hands[s].count_ones() as usize;
+        out.hands[s] = 0;
+    }
+    if let Some((seat, card)) = forced {
+        let s = seat.index() as usize;
+        let bit = card_to_bit(card);
+        if s != v && pool & bit != 0 && need[s] > 0 {
+            out.hands[s] |= bit;
+            pool &= !bit;
+            need[s] -= 1;
+        }
+    }
+    let mut cards = CardIter(pool);
+    for s in (0..4).filter(|&s| s != v) {
+        for card in cards.by_ref().take(need[s]) {
+            out.hands[s] |= card_to_bit(card);
+        }
+    }
+    out
+}
+
+fn engine_index(action: Action) -> Option<u8> {
+    match action.to_legacy()? {
+        LegacyAction::Bid(i) | LegacyAction::Card(i) => Some(i),
+    }
+}
+
+/// Un bot assis à un siège.
+pub struct Bot {
+    seat: Seat,
+    deadline: Duration,
+    spec: Option<AgentSpec>,
+    primary: Option<Tracked>,
+    /// Raison de l'absence du joueur principal, s'il manque.
+    missing: Option<String>,
+    /// Donne pendant laquelle le joueur principal a été perdu (échéance, panique) :
+    /// il est reconstruit à la donne suivante si sa spec est connue.
+    lost_in_deal: Option<u32>,
+    fallback: Tracked,
+}
+
+impl Bot {
+    /// Bot décrit par une spec TOML (format de `arena/bots/`). Ne échoue jamais :
+    /// si la spec est invalide, demande le sidecar ou un modèle absent, le bot
+    /// joue avec son seul secours et [`Bot::degraded`] en donne la raison.
+    pub fn from_toml(seat: Seat, toml: &str, deadline: Duration) -> Bot {
+        let mut bot = Bot::fallback_only(seat, deadline, String::new());
+        bot.missing = None;
+        match AgentSpec::from_toml_str(toml).and_then(|spec| {
+            refuse_sidecar(&spec)?;
+            Ok(spec)
+        }) {
+            Ok(spec) => {
+                match spec.build(seat.index()) {
+                    Ok(player) => bot.primary = Some(Tracked::new(player)),
+                    Err(e) => bot.missing = Some(e.to_string()),
+                }
+                bot.spec = Some(spec);
+            }
+            Err(e) => bot.missing = Some(e.to_string()),
+        }
+        bot
+    }
+
+    /// Bot dont le joueur principal est fourni par l'hôte (stratégie maison, tests).
+    pub fn with_player(seat: Seat, player: Box<dyn Player>, deadline: Duration) -> Bot {
+        let mut bot = Bot::fallback_only(seat, deadline, String::new());
+        bot.missing = None;
+        bot.primary = Some(Tracked::new(player));
+        bot
+    }
+
+    /// Bot de secours seul : heuristiques, sans modèle.
+    pub fn heuristic(seat: Seat) -> Bot {
+        Bot::fallback_only(seat, Duration::from_secs(1), "heuristic bot".into())
+    }
+
+    fn fallback_only(seat: Seat, deadline: Duration, reason: String) -> Bot {
+        let fallback = AgentSpec::from_toml_str(FALLBACK_SPEC)
+            .and_then(|spec| spec.build(seat.index()))
+            .expect("la spec de secours est valide et sans modèle");
+        Bot {
+            seat,
+            deadline,
+            spec: None,
+            primary: None,
+            missing: Some(reason),
+            lost_in_deal: None,
+            fallback: Tracked::new(fallback),
+        }
+    }
+
+    pub fn seat(&self) -> Seat {
+        self.seat
+    }
+
+    /// Raison pour laquelle le joueur principal manque, ou `None` s'il est là.
+    pub fn degraded(&self) -> Option<&str> {
+        if self.primary.is_some() {
+            None
+        } else {
+            Some(self.missing.as_deref().unwrap_or("primary player unavailable"))
+        }
+    }
+
+    /// Choisit une action légale pour le siège du bot. Erreur seulement si ce
+    /// n'est pas à lui de jouer (`NOT_YOUR_TURN`, `WRONG_PHASE`, `MATCH_OVER`).
+    pub fn decide(&mut self, m: &Match) -> Result<BotDecision, SessionError> {
+        let started = Instant::now();
+        match m.stage {
+            Stage::MatchOver(_) => return Err(ErrorCode::MatchOver.into()),
+            Stage::DealOver => return Err(ErrorCode::WrongPhase.into()),
+            Stage::InDeal => {}
+        }
+        if m.current_player() != Some(self.seat) {
+            return Err(ErrorCode::NotYourTurn.into());
+        }
+        let legal = m.legal_actions(self.seat);
+        let done = |action, source| BotDecision {
+            action,
+            source,
+            elapsed: started.elapsed(),
+        };
+        if legal.len() == 1 {
+            return Ok(done(legal[0], DecisionSource::Forced));
+        }
+        self.rebuild_if_due(m);
+
+        let reason = match self.ask_primary(m) {
+            Ok(action) if legal.contains(&action) => return Ok(done(action, DecisionSource::Primary)),
+            Ok(_) => FallbackReason::IllegalAction,
+            Err(reason) => reason,
+        };
+        match self.fallback.decide(m, self.seat).ok().and_then(|i| from_engine(m, i)) {
+            Some(action) if legal.contains(&action) => Ok(done(action, DecisionSource::Fallback(reason))),
+            _ => Ok(done(legal[0], DecisionSource::FirstLegal(reason))),
+        }
+    }
+
+    /// Le joueur principal décide dans un fil séparé, sous échéance.
+    fn ask_primary(&mut self, m: &Match) -> Result<Action, FallbackReason> {
+        let Some(mut tracked) = self.primary.take() else {
+            let why = self.missing.clone().unwrap_or_else(|| "primary player unavailable".into());
+            return Err(FallbackReason::NoPrimary(why));
+        };
+        let (tx, rx) = mpsc::channel();
+        let snapshot = m.clone();
+        let seat = self.seat;
+        thread::spawn(move || {
+            let result = tracked.decide(&snapshot, seat);
+            let _ = tx.send((tracked, result));
+        });
+        match rx.recv_timeout(self.deadline) {
+            Ok((tracked, result)) => {
+                self.primary = Some(tracked);
+                match result {
+                    Ok(index) => from_engine(m, index).ok_or(FallbackReason::IllegalAction),
+                    Err(e) => Err(FallbackReason::Error(e.to_string())),
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.lose_primary(m, "primary player exceeded its deadline");
+                Err(FallbackReason::Timeout)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.lose_primary(m, "primary player panicked");
+                Err(FallbackReason::Panic)
+            }
+        }
+    }
+
+    fn lose_primary(&mut self, m: &Match, why: &str) {
+        self.missing = Some(why.to_string());
+        self.lost_in_deal = Some(m.deal_number);
+    }
+
+    /// Après la perte du joueur principal, le reconstruit à la donne suivante.
+    fn rebuild_if_due(&mut self, m: &Match) {
+        let due = matches!(self.lost_in_deal, Some(deal) if deal != m.deal_number);
+        if !due || self.primary.is_some() {
+            return;
+        }
+        if let Some(spec) = &self.spec {
+            if let Ok(player) = spec.build(self.seat.index()) {
+                self.primary = Some(Tracked::new(player));
+                self.missing = None;
+                self.lost_in_deal = None;
+            }
+        }
+    }
+}
+
+/// Action lisible d'un indice du moteur, dans la phase courante.
+fn from_engine(m: &Match, index: u8) -> Option<Action> {
+    let legacy = match m.phase() {
+        crate::types::Phase::Bidding => LegacyAction::Bid(index),
+        crate::types::Phase::Play => LegacyAction::Card(index),
+        _ => return None,
+    };
+    Action::from_legacy(legacy)
+}
+
+/// Le cœur ne doit jamais dépendre du réseau pour jouer.
+fn refuse_sidecar(spec: &AgentSpec) -> Result<(), AgentError> {
+    let uses_worlds = matches!(spec.play.method.as_str(), "isdd" | "dmc_then_isdd")
+        || spec.bid.strategy == "rollout";
+    if uses_worlds && spec.worlds.kind == WorldSourceKind::Sidecar {
+        return Err(AgentError::Unsupported(
+            "the playgen HTTP sidecar is not allowed in a session: use worlds.source = \"uniform\" or \"playgen\"".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rng::SplitMix64;
+    use crate::session::UPSTREAM_LEGACY;
+
+    /// Même match, cartes cachées pour `seat` redistribuées au hasard.
+    fn other_world(m: &Match, seat: Seat, rng: &mut SplitMix64) -> Match {
+        let mut world = m.clone();
+        let others: Vec<usize> = (0..4).filter(|&s| s != seat.index() as usize).collect();
+        let mut pool: Vec<u8> = others.iter().flat_map(|&s| CardIter(m.state.hands[s])).collect();
+        rng.shuffle(&mut pool);
+        let mut cards = pool.into_iter();
+        for &s in &others {
+            let size = m.state.hands[s].count_ones() as usize;
+            world.state.hands[s] = cards.by_ref().take(size).map(card_to_bit).fold(0, |a, b| a | b);
+        }
+        world
+    }
+
+    /// Aucun bot ne lit l'état complet : la position qu'il reçoit ne dépend pas
+    /// de la répartition réelle des cartes qu'il ne voit pas.
+    #[test]
+    fn masked_position_ignores_hidden_cards() {
+        let mut rng = SplitMix64::new(0xB075);
+        let mut checked = 0;
+        for seed in 0..6u64 {
+            let (mut m, _) = Match::create(UPSTREAM_LEGACY, seed).unwrap();
+            for _ in 0..200 {
+                if m.phase() == crate::types::Phase::MatchOver {
+                    break;
+                }
+                if m.stage == Stage::InDeal {
+                    for seat in Seat::ALL {
+                        let mine = masked(&m.state, seat, None);
+                        assert_eq!(mine.hands[seat.index() as usize], m.state.hands[seat.index() as usize]);
+                        for s in 0..4 {
+                            assert_eq!(mine.hands[s].count_ones(), m.state.hands[s].count_ones());
+                        }
+                        let all = mine.hands.iter().fold(0, |a, h| a | h);
+                        assert_eq!(all | m.state.played_cards, colver_core::card::ALL_CARDS);
+                        let world = other_world(&m, seat, &mut rng);
+                        assert_eq!(masked(&world.state, seat, None), mine);
+                        checked += 1;
+                    }
+                }
+                let rev = m.revision();
+                if m.phase() == crate::types::Phase::DealOver {
+                    m.start_next_deal(rev).unwrap();
+                } else {
+                    let seat = m.current_player().unwrap();
+                    let legal = m.legal_actions(seat);
+                    m.apply_action(seat, legal[rng.below(legal.len() as u64) as usize], rev).unwrap();
+                }
+            }
+        }
+        assert!(checked > 2_000, "{checked}");
+    }
+
+    /// Et un vrai bot de recherche décide la même chose dans les deux mondes.
+    #[test]
+    fn bot_decisions_ignore_hidden_cards() {
+        let spec = "[bid]\nstrategy = \"improved_v2\"\n[play]\nmethod = \"isdd\"\ndeterminizations = 6\n[worlds]\nsource = \"uniform\"\n";
+        let mut rng = SplitMix64::new(0xD0D0);
+        let mut compared = 0;
+        for seed in 0..3u64 {
+            let (mut m, _) = Match::create(UPSTREAM_LEGACY, seed).unwrap();
+            for _ in 0..60 {
+                if m.stage != Stage::InDeal {
+                    break;
+                }
+                let seat = m.current_player().unwrap();
+                let world = other_world(&m, seat, &mut rng);
+                let mut a = Bot::from_toml(seat, spec, Duration::from_secs(30));
+                let mut b = Bot::from_toml(seat, spec, Duration::from_secs(30));
+                assert_eq!(a.degraded(), None);
+                let da = a.decide(&m).unwrap();
+                let db = b.decide(&world).unwrap();
+                assert_eq!(da.action, db.action);
+                assert_eq!(da.source, db.source);
+                compared += 1;
+                let rev = m.revision();
+                m.apply_action(seat, da.action, rev).unwrap();
+            }
+        }
+        assert!(compared >= 60, "{compared}");
+    }
+}

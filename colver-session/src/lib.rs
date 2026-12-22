@@ -15,6 +15,9 @@
 //! [`Match::snapshot`] et [`Match::restore`] (SES-04) sauvegardent et reprennent un
 //! match ; [`Match::replay`] rejoue un journal d'[`Operation`]s depuis la graine.
 //!
+//! [`Bot`] (SES-05, feature `bots`) joue un siège : position masquée (jamais les
+//! mains adverses), échéance ferme, secours heuristique, jamais de réseau.
+//!
 //! SES-01 pose le vocabulaire du schéma JSON versionné ([`SCHEMA_VERSION`]) :
 //! cartes (`"JH"`), sièges (`"south"`), équipes (`"ns"`), phases, actions
 //! (`{"type":"play_card","card":"JH"}`) et codes d'erreur stables. Les exemples de
@@ -28,6 +31,8 @@
 //! Les indices internes du moteur (32 cartes, 43 actions d'enchères) ne font pas
 //! partie du schéma : la seule table de conversion est le module [`legacy`].
 
+#[cfg(feature = "bots")]
+mod bots;
 mod error;
 mod event;
 pub mod legacy;
@@ -37,6 +42,8 @@ mod snapshot;
 mod types;
 mod view;
 
+#[cfg(feature = "bots")]
+pub use bots::{Bot, BotDecision, DecisionSource, FallbackReason, FALLBACK_SPEC};
 pub use error::{ErrorCode, SessionError};
 pub use event::{Audience, Event, EventRecord, Transition};
 pub use session::{Match, UPSTREAM_LEGACY};
