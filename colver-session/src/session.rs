@@ -7,7 +7,7 @@
 
 use colver_core::bidding::NUM_BID_ACTIONS;
 use colver_core::card::{card_to_bit, NUM_CARDS};
-use colver_core::match_end::match_winner;
+use colver_core::{match_end, scoring};
 use colver_core::ruleset::Ruleset;
 use colver_core::state::{GameState, Phase as CorePhase};
 
@@ -325,11 +325,13 @@ impl Match {
     fn finish_deal(&mut self, events: &mut Vec<EventRecord>) {
         // Donne passée : aucun contrat (même test que `game_loop::was_passed_out`).
         let voided = self.state.contract.value == 0;
-        let scores = if voided {
-            [0, 0]
+        // Vainqueur de la donne (ARB-09), pour départager une égalité en fin de match.
+        let (scores, deal_winner) = if voided {
+            ([0, 0], None)
         } else {
-            let s = self.state.deal_score().scores;
-            [i32::from(s[0]), i32::from(s[1])]
+            let s = scoring::deal_breakdown(&self.state).expect("le profil du match a un barème");
+            let scores = [i32::from(s.credited[0]), i32::from(s.credited[1])];
+            (scores, Some(match_end::deal_winner(scores, self.state.contract.team, s.made)))
         };
         self.scores[0] += scores[0];
         self.scores[1] += scores[1];
@@ -344,7 +346,9 @@ impl Match {
             result,
             match_scores: ByTeam::new(self.scores),
         }));
-        self.stage = match match_winner(self.scores).and_then(Team::from_index) {
+        // Une donne passée ne change aucun total : elle ne termine pas le match.
+        let winner = deal_winner.and_then(|last| match_end::match_result(self.ruleset.match_end(), self.scores, last));
+        self.stage = match winner.and_then(Team::from_index) {
             Some(team) => {
                 events.push(EventRecord::public(Event::MatchEnded {
                     winner: team,

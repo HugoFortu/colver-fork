@@ -12,7 +12,7 @@
 //! à un client.
 
 use colver_core::card::{card_to_bit, ALL_CARDS};
-use colver_core::match_end::match_winner;
+use colver_core::match_end::match_over;
 use colver_core::ruleset::{Options, Profile, Ruleset};
 use colver_core::state::GameState;
 use serde::{Deserialize, Serialize};
@@ -215,7 +215,7 @@ impl Match {
             scores[0] = scores[0].checked_add(deal.scores.ns).ok_or_else(invalid)?;
             scores[1] = scores[1].checked_add(deal.scores.ew).ok_or_else(invalid)?;
         }
-        if match_winner(scores).is_some() {
+        if match_over(ruleset.match_end(), scores) {
             return Err(invalid());
         }
 
