@@ -8,6 +8,7 @@
 use colver_core::bidding::NUM_BID_ACTIONS;
 use colver_core::card::{card_to_bit, NUM_CARDS};
 use colver_core::match_end::match_winner;
+use colver_core::ruleset::Ruleset;
 use colver_core::state::{GameState, Phase as CorePhase};
 
 use crate::error::{ErrorCode, SessionError};
@@ -53,6 +54,8 @@ pub struct Match {
     /// Actions acceptées de la donne en cours, dans l'ordre : paroles publiques
     /// (le moteur ne garde que la dernière enchère) et journal du snapshot.
     pub(crate) deal_actions: Vec<SeatAction>,
+    /// Règles du match (RUL-01), fixes jusqu'à sa fin.
+    pub(crate) ruleset: Ruleset,
 }
 
 impl Match {
@@ -61,12 +64,10 @@ impl Match {
     ///
     /// La transition renvoyée (révision 0) annonce la donne et remet à chaque siège sa main.
     pub fn create(ruleset: &str, seed: u64) -> Result<(Match, Transition), SessionError> {
-        if ruleset != UPSTREAM_LEGACY {
-            return Err(ErrorCode::UnsupportedRuleset.into());
-        }
+        let ruleset = Ruleset::from_name(ruleset).map_err(|_| SessionError::new(ErrorCode::UnsupportedRuleset))?;
         let mut rng = SplitMix64::new(seed);
         let dealer = rng.below(4) as u8;
-        let state = deal(&mut rng, dealer);
+        let state = deal(&mut rng, dealer, &ruleset);
         let m = Match {
             rng,
             state,
@@ -77,6 +78,7 @@ impl Match {
             results: Vec::new(),
             deal_hands: state.hands,
             deal_actions: Vec::new(),
+            ruleset,
         };
         let transition = Transition {
             revision: 0,
@@ -167,7 +169,7 @@ impl Match {
         let state = &self.state;
         PlayerView {
             schema_version: SCHEMA_VERSION,
-            ruleset: UPSTREAM_LEGACY.to_string(),
+            ruleset: self.ruleset.profile().name().to_string(),
             revision: self.revision,
             seat,
             phase: self.phase(),
@@ -259,7 +261,7 @@ impl Match {
             return Err(ErrorCode::WrongPhase.into());
         }
         let dealer = (self.state.dealer + 1) % 4;
-        self.state = deal(&mut self.rng, dealer);
+        self.state = deal(&mut self.rng, dealer, &self.ruleset);
         self.stage = Stage::InDeal;
         self.deal_number += 1;
         self.deal_hands = self.state.hands;
@@ -356,14 +358,16 @@ impl Match {
 }
 
 /// Mélange les 32 cartes et en donne 8 à chaque siège.
-pub(crate) fn deal(rng: &mut SplitMix64, dealer: u8) -> GameState {
+pub(crate) fn deal(rng: &mut SplitMix64, dealer: u8, ruleset: &Ruleset) -> GameState {
     let mut cards: [u8; NUM_CARDS] = core::array::from_fn(|i| i as u8);
     rng.shuffle(&mut cards);
     let mut hands = [0u32; 4];
     for (i, &card) in cards.iter().enumerate() {
         hands[i / 8] |= card_to_bit(card);
     }
-    GameState::new(dealer, hands)
+    let mut state = GameState::new(dealer, hands);
+    state.ruleset = ruleset.id();
+    state
 }
 
 #[cfg(test)]

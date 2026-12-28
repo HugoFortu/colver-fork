@@ -6,6 +6,7 @@ use colver_session::{
     Action, ErrorCode, Match, Operation, Phase, Seat, SessionError, Transition, TrustedSnapshot,
     SNAPSHOT_VERSION, UPSTREAM_LEGACY,
 };
+use colver_core::ruleset::Ruleset;
 use serde_json::Value;
 
 struct Lcg(u64);
@@ -181,9 +182,28 @@ fn incompatible_snapshots_are_rejected() {
         v["snapshot_version"] = version.into();
         assert_restore_fails(&v, ErrorCode::SnapshotIncompatible);
     }
+    // Profil que le moteur ne joue pas, ou option que le profil ne prévoit pas.
+    for (key, value) in [
+        ("profile", Value::from("house_coinche")),
+        ("profile", Value::from("nope")),
+        ("target", Value::from(1000)),
+        ("generale", Value::from(true)),
+    ] {
+        let mut v = good.clone();
+        v["ruleset"][key] = value;
+        assert_restore_fails(&v, ErrorCode::UnsupportedRuleset);
+    }
+    // Règles changées depuis le snapshot : l'empreinte ne correspond plus.
     let mut v = good.clone();
-    v["ruleset"] = "house_coinche".into();
-    assert_restore_fails(&v, ErrorCode::UnsupportedRuleset);
+    assert_eq!(v["ruleset_fingerprint"], Ruleset::UPSTREAM_LEGACY.fingerprint());
+    v["ruleset_fingerprint"] = "0000000000000000".into();
+    assert_restore_fails(&v, ErrorCode::SnapshotIncompatible);
+    // Ancien format (v1) : `ruleset` était le seul nom du profil.
+    let mut v = good.clone();
+    v["snapshot_version"] = 1.into();
+    v["ruleset"] = "upstream_legacy".into();
+    v.as_object_mut().unwrap().remove("ruleset_fingerprint");
+    assert!(serde_json::from_value::<TrustedSnapshot>(v).is_err());
 }
 
 #[test]

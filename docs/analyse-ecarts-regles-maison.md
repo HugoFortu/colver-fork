@@ -42,7 +42,9 @@ relatives à `colver-core/src/`.
    `get_state_bytes()`) sur 96 autorisés. Or `colver-py` copie l'état brut octet par octet
    (`get_state_bytes`/`set_state_bytes`). Le `Ruleset` complet ne peut donc pas vivre dans
    `GameState` : il faut un identifiant de profil compact (1–2 octets) pointant vers une table
-   statique, ou un contexte passé à côté de l'état.
+   statique, ou un contexte passé à côté de l'état. **Fait par RUL-01** : `RulesetId` (un octet)
+   occupe l'ancien octet de remplissage (décalage 38), qui valait 0 ; `upstream_legacy` vaut 0, donc
+   la taille (84 octets) et les octets bruts de l'état historique sont inchangés.
 
 ## 2. Écarts de règles, profil par profil
 

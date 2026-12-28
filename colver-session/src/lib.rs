@@ -47,7 +47,7 @@ pub use bots::{Bot, BotDecision, DecisionSource, FallbackReason, FALLBACK_SPEC};
 pub use error::{ErrorCode, SessionError};
 pub use event::{Audience, Event, EventRecord, Transition};
 pub use session::{Match, UPSTREAM_LEGACY};
-pub use snapshot::{Operation, SeatHands, TrustedSnapshot, ENGINE, SNAPSHOT_VERSION};
+pub use snapshot::{Operation, RulesetConfig, SeatHands, TrustedSnapshot, ENGINE, SNAPSHOT_VERSION};
 pub use view::{
     BeloteView, SeatAction, BySeat, ByTeam, CoincheLevel, ContractView, DealResult, PlayedCard,
     PlayerView, TrickView,

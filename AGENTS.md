@@ -58,7 +58,7 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | But | Commande | Remarques |
 |---|---|---|
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
-| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 384 passés, 53 ignorés (dont un doctest), corpus compris |
+| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 394 passés, 53 ignorés (dont un doctest), corpus compris |
 | Test ciblé | `cargo test -p colver-core <filtre>` | à préférer pendant le développement |
 | Tests de la session | `cargo test -p colver-session` | ~20 s ; schéma JSON, conversion, match validé, vues et événements, snapshot et rejeu, bots (feature `bots`, par défaut), fuzzing |
 | Corpus `upstream_legacy` | `cargo test -p colver-core --test legacy_corpus` | ~5 s ; 1 000 donnes aléatoires, 300 heuristiques, 12 solveur DD |
@@ -75,7 +75,7 @@ le dire et donner la sortie.
 
 | Zone | Contenu |
 |---|---|
-| `colver-core/src/engine/` | cartes (bitset 32 bits), état, enchères, légalité, plis, score, CFN |
+| `colver-core/src/engine/` | cartes (bitset 32 bits), état, enchères, légalité, plis, score, CFN, profils de règles (`ruleset.rs` : `Ruleset`, empreinte, identifiant d'un octet dans `GameState`) |
 | `colver-core/src/search/` | solveur DD, déterminisation, IS-DD, IS-MCTS |
 | `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs` | `Player`, `AgentSpec` (TOML), boucle de match, sources de mondes |
 | `colver-session/` | contrat de session : `Match` validé, vues filtrées, événements, snapshot et rejeu, bots (`Bot`), types lisibles, erreurs stables, conversion vers les indices du moteur ; exemples JSON de référence dans `schema/` |

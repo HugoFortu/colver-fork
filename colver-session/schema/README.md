@@ -90,11 +90,14 @@ depuis la graine (`Match::replay`), il redonne exactement le même match.
 
 Le **snapshot de confiance** (`Match::snapshot`, `Match::restore`) sert à reprendre une partie après
 un redémarrage. Il contient la version du format (`snapshot_version`), le moteur qui l'a produit
-(`engine`, informatif), le profil, la révision, l'état du générateur (`rng_state`, en chaîne
-décimale), le numéro et le donneur de la donne en cours, les **mains au début de cette donne**, ses
-actions, et les donnes précédentes. La restauration rejoue les actions de la donne par le chemin
-validé : un snapshot incohérent est refusé (`INVALID_SNAPSHOT`), une autre version de format aussi
-(`SNAPSHOT_INCOMPATIBLE`).
+(`engine`, informatif), les règles du match (`ruleset` : profil et options, voir
+`docs/rules/house-rules.md` §1.2) et leur empreinte (`ruleset_fingerprint`), la révision, l'état du
+générateur (`rng_state`, en chaîne décimale), le numéro et le donneur de la donne en cours, les
+**mains au début de cette donne**, ses actions, et les donnes précédentes. La restauration rejoue les
+actions de la donne par le chemin validé : un snapshot incohérent est refusé (`INVALID_SNAPSHOT`),
+une autre version de format, ou des règles dont l'empreinte a changé depuis le snapshot, aussi
+(`SNAPSHOT_INCOMPATIBLE`) ; un profil que le moteur ne joue pas donne `UNSUPPORTED_RULESET`.
+Format actuel : `snapshot_version` 2 (RUL-01).
 
 Le snapshot et la graine ne sont **jamais** envoyés à un client : ils révèlent toutes les mains,
 présentes et futures.

@@ -3,9 +3,16 @@
   "description": "Snapshot de confiance pendant la deuxième donne d'une partie réelle (graine 2027). Il contient toutes les mains et l'état du générateur : il ne quitte jamais le serveur.",
   "examples": [
     {
-      "snapshot_version": 1,
+      "snapshot_version": 2,
       "engine": "colver-session 0.1.0",
-      "ruleset": "upstream_legacy",
+      "ruleset": {
+        "profile": "upstream_legacy",
+        "target": 2000,
+        "announcements": false,
+        "all_trump_no_trump": false,
+        "generale": false
+      },
+      "ruleset_fingerprint": "e51537addf751998",
       "revision": 50,
       "rng_state": "17268758816398545174",
       "deal_number": 2,
