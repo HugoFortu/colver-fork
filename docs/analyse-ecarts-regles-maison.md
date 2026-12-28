@@ -166,7 +166,7 @@ rapporte aucune prime (S10, S11 : base 162), alors qu'un capot réalisé par la 
 |---|---|---|
 | Cible 1000 par défaut, configurable | `MATCH_TARGET = 2000` constant (dupliqué dans `bin/calibrate_winprob.rs`) | Écart |
 | Atteindre ou dépasser à la fin d'une donne ; si les deux franchissent, le plus haut gagne | identique | Conforme |
-| Égalité : vainqueur de la dernière donne (ARB-09 si donne elle-même à égalité) | égalité attribuée à N-S (`if ns >= ew`) | Écart (biais N-S) |
+| Égalité : vainqueur de la dernière donne (ARB-09 si donne elle-même à égalité) | égalité attribuée à N-S (`if ns >= ew`) | Écart (biais N-S) ; RUL-03 : le départage suit le profil (`match_end::match_result`), N-S ne reste que pour `upstream_legacy` |
 | Donne annulée sans score | identique | Conforme |
 
 ## 3. Impacts sur les solveurs, agents et encodages ML

@@ -397,3 +397,41 @@ fn fuzzing_never_panics_and_refusals_change_nothing() {
     assert!(accepted > 30_000, "{accepted} opérations acceptées");
     assert!(matches >= 2, "{matches} matchs");
 }
+
+/// T11 (RUL-03) : une donne passée en fin de match ne marque rien et ne termine
+/// pas le match, même à un point de la cible du profil.
+#[test]
+fn voided_deal_next_to_the_target_does_not_end_the_match() {
+    use colver_session::TrustedSnapshot;
+
+    let pass_out = |m: &mut Match| {
+        for _ in 0..4 {
+            let seat = m.current_player().unwrap();
+            let rev = m.revision();
+            m.apply_action(seat, Action::Pass, rev).unwrap();
+        }
+    };
+    let mut m = new_match(11);
+    pass_out(&mut m);
+    let rev = m.revision();
+    m.start_next_deal(rev).unwrap();
+
+    // Le match reprend avec Nord-Sud à 1 999 sur 2 000 : la donne 1 a marqué.
+    let mut v = serde_json::to_value(m.snapshot()).unwrap();
+    v["previous_deals"][0]["voided"] = false.into();
+    v["previous_deals"][0]["scores"]["ns"] = (MATCH_TARGET - 1).into();
+    let snapshot: TrustedSnapshot = serde_json::from_value(v.clone()).unwrap();
+    let mut m = Match::restore(&snapshot).expect("match pas encore fini");
+    assert_eq!(m.score(Team::Ns), MATCH_TARGET - 1);
+
+    pass_out(&mut m);
+    assert_eq!(m.phase(), Phase::DealOver, "la donne passée ne termine pas le match");
+    assert_eq!(m.winner(), None);
+    assert!(m.deal_results()[1].voided);
+    assert_eq!((m.score(Team::Ns), m.score(Team::Ew)), (MATCH_TARGET - 1, 0));
+
+    // À la cible exactement, le match était fini : le snapshot est refusé.
+    v["previous_deals"][0]["scores"]["ns"] = MATCH_TARGET.into();
+    let snapshot: TrustedSnapshot = serde_json::from_value(v).unwrap();
+    assert_eq!(Match::restore(&snapshot).unwrap_err().code, ErrorCode::InvalidSnapshot);
+}
