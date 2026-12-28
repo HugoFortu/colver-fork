@@ -193,6 +193,30 @@ pub enum BiddingPolicy {
     ClassicTake,
 }
 
+impl BiddingPolicy {
+    /// Facteur appliqué pour un niveau de contre (`Contract::coinche` : 0, 1, 2), ou
+    /// `None` si ce niveau n'existe pas : ×2 puis ×3 sous `upstream_legacy`, ×2 puis ×4
+    /// sous tes règles (M du §7) ; la classique ne se contre pas.
+    pub const fn multiplier(self, level: u8) -> Option<i16> {
+        match (self, level) {
+            (_, 0) => Some(1),
+            (BiddingPolicy::ClassicTake, _) => None,
+            (_, 1) => Some(2),
+            (BiddingPolicy::Legacy, 2) => Some(3),
+            (BiddingPolicy::Coinche | BiddingPolicy::Contree, 2) => Some(4),
+            _ => None,
+        }
+    }
+
+    /// Valeur d'un capot annoncé : 250, ou 260 en contrée (§3).
+    pub const fn capot_value(self) -> u16 {
+        match self {
+            BiddingPolicy::Contree => 260,
+            _ => 250,
+        }
+    }
+}
+
 /// Modes d'atout possibles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrumpModes {

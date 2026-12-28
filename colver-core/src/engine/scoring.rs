@@ -119,6 +119,29 @@ impl ScoredContract {
             doubling,
         }
     }
+
+    /// Le contrat d'un état : comme [`ScoredContract::from_legacy`], avec la valeur du
+    /// capot portée par la politique d'enchères des règles de l'état (260 en contrée,
+    /// BID-01). Le preneur est `last_bidder`.
+    pub fn from_state(state: &GameState) -> ScoredContract {
+        let mut c = ScoredContract::from_legacy(&state.contract, state.last_bidder);
+        if let (ContractKind::Capot(_), Some(rules)) = (c.kind, state.ruleset.rules()) {
+            // Des règles inconnues sont refusées par le barème (`InvalidRuleset`).
+            c.kind = ContractKind::Capot(rules.bidding.capot_value());
+        }
+        c
+    }
+}
+
+impl Doubling {
+    /// Niveau de contre, tel que `Contract::coinche` le code.
+    pub const fn level(self) -> u8 {
+        match self {
+            Doubling::None => 0,
+            Doubling::Coinche => 1,
+            Doubling::Surcoinche => 2,
+        }
+    }
 }
 
 /// Qui a fait les huit plis de la donne.
@@ -202,7 +225,7 @@ impl DealOutcome {
             (Some(t), _) => Sweep::Team(t),
         };
         DealOutcome::from_engine_points(
-            ScoredContract::from_legacy(&state.contract, state.last_bidder),
+            ScoredContract::from_state(state),
             [state.points[0] as i16, state.points[1] as i16],
             sweep,
             belote_bonus(state),
@@ -227,7 +250,7 @@ impl DealOutcome {
             Sweep::None
         };
         DealOutcome::from_engine_points(
-            ScoredContract::from_legacy(&state.contract, state.last_bidder),
+            ScoredContract::from_state(state),
             card,
             sweep,
             belote,
@@ -357,11 +380,10 @@ fn legacy_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
     if o.announcements != [0, 0] {
         return unsupported("announcements");
     }
-    let mult: i16 = match c.doubling {
-        Doubling::None => 1,
-        Doubling::Coinche => 2,
-        Doubling::Surcoinche => 3,
-    };
+    // ×1, ×2, ×3 : les multiplicateurs de la politique d'enchères historique.
+    let mult = crate::ruleset::BiddingPolicy::Legacy
+        .multiplier(c.doubling.level())
+        .expect("trois niveaux de contre sous upstream_legacy");
 
     let taker = c.team as usize;
     let defense = 1 - taker;
