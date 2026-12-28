@@ -9,7 +9,7 @@ use colver_core::bid_schema::{apply_bid, legal_bid_mask};
 use colver_core::card::{card_to_bit, NUM_CARDS};
 use colver_core::{match_end, scoring};
 use colver_core::ruleset::Ruleset;
-use colver_core::state::{GameState, Phase as CorePhase};
+use colver_core::state::{GameState, Phase as CorePhase, TRUMP_ALL};
 
 use crate::error::{ErrorCode, SessionError};
 use crate::event::{Event, EventRecord, Transition};
@@ -330,6 +330,18 @@ impl Match {
                 rebelote: self.state.belote[team] >= 2,
             }));
         }
+        // TA : une belote par couleur (TRU-03) ; la carte jouée en change au plus une.
+        if self.state.contract.trump == TRUMP_ALL {
+            for suit in 0..4 {
+                let (status, _) = self.state.belote_in_suit(suit);
+                if status != before.belote_in_suit(suit).0 {
+                    events.push(EventRecord::public(Event::Belote {
+                        seat,
+                        rebelote: status >= 2,
+                    }));
+                }
+            }
+        }
         let done_before = before.tricks_won[0] + before.tricks_won[1];
         let done_after = self.state.tricks_won[0] + self.state.tricks_won[1];
         if done_after > done_before {
@@ -498,6 +510,46 @@ pub(crate) mod tests {
         assert_eq!(err.code, ErrorCode::InvalidAction);
         assert_eq!(m.revision(), before.revision());
         assert!(m.state == before.state);
+    }
+
+    /// TRU-03 : en TA, chaque paire Dame-Roi a sa belote, ses deux événements et sa
+    /// ligne dans la vue — ici quatre chez Est. Les enchères TA attendent TRU-04 :
+    /// l'état de jeu est posé à la main.
+    #[test]
+    fn all_trump_belotes_are_announced_suit_by_suit() {
+        use colver_core::state::Contract as CoreContract;
+        let mut m = house_coinche(1);
+        let bits = |list: &[u8]| list.iter().fold(0u32, |a, &c| a | card_to_bit(c));
+        let north = bits(&[0, 1, 2, 3, 6, 7, 8, 9]);
+        let east = bits(&[4, 5, 12, 13, 20, 21, 28, 29]);
+        let south = bits(&[10, 11, 14, 15, 16, 17, 18, 19]);
+        let mut state = GameState::new(0, [north, east, south, !(north | east | south)]);
+        state.ruleset = m.state.ruleset;
+        state.phase = CorePhase::Playing;
+        state.contract = CoreContract { trump: TRUMP_ALL, value: 8, team: 1, coinche: 0 };
+        state.last_bidder = 1;
+        state.trick_lead = 1;
+        state.current_player = 1;
+        m.state = state;
+
+        let mut belotes = Vec::new();
+        for _ in 0..32 {
+            let seat = m.current_player().unwrap();
+            let card = m.legal_actions(seat)[0];
+            let t = m.apply_action(seat, card, m.revision()).unwrap();
+            belotes.extend(t.events.iter().filter_map(|e| match e.event {
+                Event::Belote { seat, rebelote } => Some((seat, rebelote)),
+                _ => None,
+            }));
+            let announced = belotes.iter().filter(|b| !b.1).count();
+            assert_eq!(view::belotes(&m.state).len(), announced, "une ligne par belote annoncée");
+        }
+        let east = Seat::from_index(1).unwrap();
+        assert_eq!(belotes.iter().filter(|&&b| b == (east, false)).count(), 4, "{belotes:?}");
+        assert_eq!(belotes.iter().filter(|&&b| b == (east, true)).count(), 4, "{belotes:?}");
+        assert_eq!(belotes.len(), 8);
+        let views = view::belotes(&m.state);
+        assert_eq!(views, vec![view::BeloteView { seat: east, rebelote: true }; 4]);
     }
 
     /// T13 : deux mondes qui ne diffèrent que par les cartes cachées d'un siège

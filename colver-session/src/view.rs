@@ -6,7 +6,7 @@
 //! d'un autre siège.
 
 use colver_core::card::{card_count, CardIter, EMPTY};
-use colver_core::state::{GameState, Phase as CorePhase};
+use colver_core::state::{GameState, Phase as CorePhase, TRUMP_ALL};
 use colver_core::trick::trick_winner;
 use serde::{Deserialize, Serialize};
 
@@ -226,7 +226,19 @@ pub(crate) fn completed_tricks(state: &GameState) -> Vec<TrickView> {
     tricks
 }
 
+/// Belotes annoncées, par couleur : au plus une à l'atout couleur, jusqu'à quatre en
+/// TA (TRU-03), aucune en SA.
 pub(crate) fn belotes(state: &GameState) -> Vec<BeloteView> {
+    if state.contract.trump == TRUMP_ALL {
+        return (0..4)
+            .map(|suit| state.belote_in_suit(suit))
+            .filter(|&(status, _)| status >= 1)
+            .map(|(status, holder)| BeloteView {
+                seat: seat(holder),
+                rebelote: status >= 2,
+            })
+            .collect();
+    }
     (0..2)
         .filter(|&t| state.belote[t] >= 1)
         .map(|t| BeloteView {

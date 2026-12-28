@@ -150,6 +150,13 @@ pub struct GameState {
     /// `2i + 1`, valeur = siège. Seuls les `tricks_won[0] + tricks_won[1]` premiers
     /// plis sont significatifs (voir [`GameState::trick_winner_at`]).
     pub trick_winners: u16,
+
+    // ---- Belotes du tout-atout : 2 bytes (TRU-03) ----
+    /// Une belote par couleur en TA : 4 bits par couleur `s`, aux bits `4s` à `4s + 3` —
+    /// statut aux deux bits bas (0 rien, 1 belote, 2 rebelote), siège aux deux bits
+    /// hauts. Ne se lit qu'en TA, par [`GameState::belote_in_suit`] ; vaut 0 ailleurs.
+    /// Il occupe les deux octets de remplissage de fin (décalage 86) : la taille reste 88.
+    pub all_trump_belotes: u16,
 }
 
 // Ensure we're small enough for fast copies.
@@ -183,6 +190,7 @@ impl GameState {
             belote_player: [0; 2],
             trick_history: [[EMPTY; 4]; 8],
             trick_winners: 0,
+            all_trump_belotes: 0,
         }
     }
 
@@ -237,6 +245,7 @@ impl GameState {
             belote_player: [0; 2],
             trick_history: [[EMPTY; 4]; 8],
             trick_winners: 0,
+            all_trump_belotes: 0,
         }
     }
 
@@ -262,6 +271,37 @@ impl GameState {
     pub fn trick_winner_at(&self, i: usize) -> Option<u8> {
         let played = (self.tricks_won[0] + self.tricks_won[1]) as usize;
         (i < played.min(8)).then(|| ((self.trick_winners >> (2 * i)) & 3) as u8)
+    }
+
+    /// Belote dans la couleur `suit` : `(statut, siège)`, statut 0 rien, 1 belote
+    /// (première carte de la paire posée), 2 rebelote ; le siège ne compte que si le
+    /// statut est au moins 1, sinon `(0, 0)`.
+    ///
+    /// Atout couleur : seule la couleur d'atout a une belote (champs `belote` et
+    /// `belote_player`). TA : une par couleur (`all_trump_belotes`). SA : aucune.
+    #[inline]
+    pub fn belote_in_suit(&self, suit: u8) -> (u8, u8) {
+        let trump = self.contract.trump;
+        if trump == TRUMP_ALL {
+            let bits = (self.all_trump_belotes >> (4 * suit)) & 0xF;
+            return ((bits & 3) as u8, (bits >> 2) as u8);
+        }
+        if trump == suit {
+            for team in 0..2 {
+                if self.belote[team] >= 1 {
+                    return (self.belote[team], self.belote_player[team]);
+                }
+            }
+        }
+        (0, 0)
+    }
+
+    /// Note la belote d'une couleur en TA (voir [`GameState::belote_in_suit`]).
+    #[inline]
+    pub(crate) fn set_all_trump_belote(&mut self, suit: u8, status: u8, seat: u8) {
+        let shift = 4 * suit;
+        self.all_trump_belotes &= !(0xF << shift);
+        self.all_trump_belotes |= u16::from(status | seat << 2) << shift;
     }
 
     /// Nombre de plis terminés gagnés par chaque joueur.
@@ -323,7 +363,8 @@ mod tests {
     /// (`get_state_bytes`/`set_state_bytes`) gardent leur disposition et leur valeur.
     ///
     /// RUL-04 ajoute les gagnants de plis **à la fin** (décalage 84) : la taille passe
-    /// de 84 à 88 octets (alignement sur 4), aucun champ existant ne bouge.
+    /// de 84 à 88 octets (alignement sur 4), aucun champ existant ne bouge. TRU-03 met
+    /// les belotes du TA dans les deux octets de remplissage qui suivent (décalage 86).
     #[test]
     fn test_ruleset_id_takes_the_old_padding_byte() {
         assert_eq!(core::mem::size_of::<GameState>(), 88);
@@ -331,6 +372,7 @@ mod tests {
         assert_eq!(core::mem::offset_of!(GameState, played_cards), 40);
         assert_eq!(core::mem::offset_of!(GameState, trick_history), 52);
         assert_eq!(core::mem::offset_of!(GameState, trick_winners), 84);
+        assert_eq!(core::mem::offset_of!(GameState, all_trump_belotes), 86);
         let hands = [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000];
         for state in [GameState::new(2, hands), GameState::setup_dd(1, hands, 3)] {
             assert_eq!(state.ruleset, RulesetId::UPSTREAM_LEGACY);

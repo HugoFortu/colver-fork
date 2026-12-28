@@ -530,9 +530,18 @@ fn coinche_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
     })
 }
 
-/// Compute belote bonus per team (0 or 20).
+/// Belotes complètes (rebelote posée) par camp, 20 chacune : 0 ou 20 à l'atout
+/// couleur, jusqu'à 80 en TA (une par couleur, TRU-03), 0 en SA.
 fn belote_bonus(state: &GameState) -> [i16; 2] {
     let mut bonus = [0i16; 2];
+    if state.contract.trump == TRUMP_ALL {
+        for suit in 0..4 {
+            if let (2, seat) = state.belote_in_suit(suit) {
+                bonus[(seat % 2) as usize] += 20;
+            }
+        }
+        return bonus;
+    }
     for team in 0..2 {
         if state.belote[team] == 2 {
             bonus[team] = 20;
@@ -673,18 +682,28 @@ pub fn total_card_points(state: &GameState, ns_card_pts: i16) -> i16 {
 /// donne. Ici on veut la belote finale : elle est acquise dès qu'un joueur
 /// détient Dame **et** Roi d'atout, puisqu'il finira forcément par jouer les
 /// deux — d'où `hands | played_by`, les mains initiales reconstituées.
+///
+/// `trump` est celui du contrat : une couleur (0-3), [`TRUMP_ALL`] (une belote par
+/// couleur, TRU-03) ou [`TRUMP_NONE`] (aucune).
 #[inline]
 pub fn final_belote(
     hands: &[crate::card::CardSet; 4],
     played_by: &[crate::card::CardSet; 4],
     trump: u8,
 ) -> [i16; 2] {
-    // Bits de rang : Dame = 4, Roi = 5 ; indice de carte = couleur × 8 + rang.
-    let mask = (1u32 << (trump * 8 + 4)) | (1u32 << (trump * 8 + 5));
+    let suits = match trump {
+        TRUMP_ALL => 0..4,
+        TRUMP_NONE => 0..0,
+        suit => suit..suit + 1,
+    };
     let mut bonus = [0i16; 2];
-    for p in 0..4usize {
-        if (hands[p] | played_by[p]) & mask == mask {
-            bonus[p % 2] = 20;
+    for suit in suits {
+        // Bits de rang : Dame = 4, Roi = 5 ; indice de carte = couleur × 8 + rang.
+        let mask = (1u32 << (suit * 8 + 4)) | (1u32 << (suit * 8 + 5));
+        for p in 0..4usize {
+            if (hands[p] | played_by[p]) & mask == mask {
+                bonus[p % 2] += 20;
+            }
         }
     }
     bonus

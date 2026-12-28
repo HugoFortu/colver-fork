@@ -508,6 +508,50 @@ mod tests {
         assert!(drawn > 100, "trop peu de mondes tirés ({drawn})");
     }
 
+    /// TRU-03 : en TA, chaque couleur a sa belote. Est a posé R♥ (belote à cœur), Sud
+    /// R♦ sans la Dame ; Nord observe. Tout monde garde la Dame de cœur chez Est et
+    /// jamais la Dame de carreau chez Sud.
+    #[test]
+    fn every_determinizer_follows_all_trump_belotes_suit_by_suit() {
+        use crate::ruleset::{Options, Profile, Ruleset};
+        let mut state = GameState::new(
+            0,
+            [
+                cards(&[24, 25, 26, 27, 28, 29, 30, 31]),
+                cards(&[4, 5, 12, 13, 0, 1, 2, 3]),
+                cards(&[21, 6, 7, 8, 9, 10, 11, 14]),
+                cards(&[20, 15, 16, 17, 18, 19, 22, 23]),
+            ],
+        );
+        state.phase = Phase::Playing;
+        state.contract = Contract { trump: crate::state::TRUMP_ALL, value: 8, team: 0, coinche: 0 };
+        state.ruleset = Ruleset::check(Profile::HouseCoinche, Options::defaults(Profile::HouseCoinche)).unwrap().id();
+        state.trick_lead = 1;
+        state.current_player = 1;
+        for card in [13, 14, 15, 24, 16, 25, 0, 21] {
+            crate::play::apply_play(&mut state, card);
+        }
+        assert_eq!(state.belote_in_suit(1), (1, 1), "belote à cœur annoncée par Est");
+
+        let (qh, qd) = (card_to_bit(12), card_to_bit(20));
+        let mut rng = rand::thread_rng();
+        let weights = flat_weights(&state, 0);
+        let mut drawn = 0;
+        for _ in 0..200 {
+            for (name, world) in [
+                ("determinize", determinize(&state, 0, &mut rng)),
+                ("greedy", determinize_greedy(&state, 0, &mut rng)),
+                ("weighted", determinize_weighted(&state, 0, &weights, &mut rng)),
+            ] {
+                let Some(world) = world else { continue };
+                drawn += 1;
+                assert_ne!(world.hands[1] & qh, 0, "{name} a déplacé la Dame de cœur annoncée");
+                assert_eq!(world.hands[2] & qd, 0, "{name} a donné la Dame de carreau à Sud");
+            }
+        }
+        assert!(drawn > 100, "trop peu de mondes tirés ({drawn})");
+    }
+
     #[test]
     #[ignore]
     fn test_determinize_preserves_observer() {
