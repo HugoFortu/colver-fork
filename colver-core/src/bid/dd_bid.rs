@@ -14,7 +14,7 @@ use crate::bid_eval::{evaluate_for_trump, quality_ok};
 use crate::bidding::{self, BID_COINCHE, BID_PASS};
 use crate::card::*;
 use crate::determinize::determinize_greedy;
-use crate::solver::{new_tt_buffer, solve_for_trump_reuse_tt};
+use crate::solver::{new_tt_buffer, solve_reuse_tt};
 use crate::state::*;
 
 /// Configuration for DD-based bidding.
@@ -327,8 +327,10 @@ impl DdBidder {
             };
 
             for &suit_idx in candidates {
-                let result =
-                    solve_for_trump_reuse_tt(det.hands, dealer, suit_idx, &mut self.tt_buf);
+                // Les règles de la donne, pas celles d'`upstream_legacy` que pose `setup_dd`.
+                let mut dd = GameState::setup_dd(dealer, det.hands, suit_idx);
+                dd.ruleset = state.ruleset;
+                let result = solve_reuse_tt(&dd, &mut self.tt_buf);
                 suit_sum[suit_idx as usize] += result[0] as i64; // NS points
                 suit_count[suit_idx as usize] += 1;
                 total_solves += 1;

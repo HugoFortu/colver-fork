@@ -13,8 +13,16 @@
 /// - History heuristic (depth² bonus on cutoff)
 ///
 /// No external dependencies — compiled unconditionally.
+///
+/// La valeur DD est le nombre de **points de cartes du moteur** de N-S, dix de der compris
+/// (162 à se partager, 252 au capot) : la même convention dans tous les profils, puisque le
+/// moteur compte ainsi sous chacun d'eux. La légalité vient de `play::legal_plays`, donc des
+/// règles portées par l'état. Ce que ces points valent au score se décide dans
+/// `engine/scoring.rs` (`DealOutcome`, `deal_score_delta_with_belote`), qui est monotone en
+/// ces points pour les contrats à points : maximiser l'un maximise l'autre.
 use crate::card::*;
-use crate::play;
+use crate::play::{self, CAPOT_LAST_TRICK_BONUS, LAST_TRICK_BONUS};
+use crate::scoring::{CAPOT_PTS, TOTAL_PTS};
 use crate::state::*;
 
 const TT_EXACT: u8 = 0;
@@ -103,12 +111,12 @@ pub fn solve(state: &GameState) -> [u8; 2] {
     let (entries, stamp) = tt.begin_solve();
     let mut history = [[0u32; 32]; 2]; // [team][card] — cutoff history
     let mut killers = [[EMPTY; 2]; 32]; // [ply][0..2] — killer moves per ply
-    let ns_pts = alphabeta(state, 0, 252, entries, stamp, &mut history, &mut killers, root_ply_of(state));
+    let ns_pts = alphabeta(state, 0, CAPOT_PTS, entries, stamp, &mut history, &mut killers, root_ply_of(state));
 
-    let ew_pts = if ns_pts == 252 || ns_pts == 0 {
-        252 - ns_pts
+    let ew_pts = if ns_pts == CAPOT_PTS || ns_pts == 0 {
+        CAPOT_PTS - ns_pts
     } else {
-        162 - ns_pts
+        TOTAL_PTS - ns_pts
     };
 
     [ns_pts as u8, ew_pts as u8]
@@ -123,12 +131,12 @@ pub fn solve_reuse_tt(state: &GameState, tt_buf: &mut TtBuf) -> [u8; 2] {
 
     let mut history = [[0u32; 32]; 2];
     let mut killers = [[EMPTY; 2]; 32];
-    let ns_pts = alphabeta(state, 0, 252, entries, stamp, &mut history, &mut killers, root_ply_of(state));
+    let ns_pts = alphabeta(state, 0, CAPOT_PTS, entries, stamp, &mut history, &mut killers, root_ply_of(state));
 
-    let ew_pts = if ns_pts == 252 || ns_pts == 0 {
-        252 - ns_pts
+    let ew_pts = if ns_pts == CAPOT_PTS || ns_pts == 0 {
+        CAPOT_PTS - ns_pts
     } else {
-        162 - ns_pts
+        TOTAL_PTS - ns_pts
     };
 
     [ns_pts as u8, ew_pts as u8]
@@ -282,10 +290,10 @@ pub fn solve_with_scores(state: &GameState, tt_buf: Option<&mut TtBuf>) -> Solve
             if r > a && r < b {
                 r
             } else {
-                alphabeta(&child, 0, 252, entries, stamp, &mut history, &mut killers, rp)
+                alphabeta(&child, 0, CAPOT_PTS, entries, stamp, &mut history, &mut killers, rp)
             }
         } else {
-            alphabeta(&child, 0, 252, entries, stamp, &mut history, &mut killers, rp)
+            alphabeta(&child, 0, CAPOT_PTS, entries, stamp, &mut history, &mut killers, rp)
         };
         prev_exact = Some(score);
 
@@ -332,7 +340,7 @@ pub fn solve_best_card(state: &GameState) -> u8 {
         let score = if child.is_terminal() {
             child.points[0] as i16
         } else {
-            alphabeta(&child, 0, 252, entries, stamp, &mut history, &mut killers, root_ply_of(state))
+            alphabeta(&child, 0, CAPOT_PTS, entries, stamp, &mut history, &mut killers, root_ply_of(state))
         };
 
         // Ties are decided by **fewest card points, then lowest index** — not by whichever the
@@ -965,8 +973,8 @@ fn alphabeta(
     }
 
     // ---- Simple bounds pruning ----
-    let remaining = 152 - state.points[0] as i16 - state.points[1] as i16;
-    let dix_max = if state.tricks_won[1] == 0 { 100 } else { 10 };
+    let remaining = TOTAL_PTS - LAST_TRICK_BONUS as i16 - state.points[0] as i16 - state.points[1] as i16;
+    let dix_max = if state.tricks_won[1] == 0 { CAPOT_LAST_TRICK_BONUS } else { LAST_TRICK_BONUS } as i16;
     let ns_upper = state.points[0] as i16 + remaining + dix_max;
     if ns_upper <= alpha {
         return ns_upper;
@@ -1105,6 +1113,7 @@ fn alphabeta(
 
     for i in 0..ordered.1 {
         let card = ordered.0[i];
+        debug_assert_ne!(legal & card_to_bit(card), 0, "solveur : coup illégal exploré");
         let mut child = *state;
         play::apply_play(&mut child, card);
 
@@ -1622,7 +1631,7 @@ fn shallow_rank_moves(state: &GameState, moves: CardSet, plies: u8) -> ([u8; 8],
         mask &= mask - 1;
         let mut child = *state;
         play::apply_play(&mut child, card);
-        let v = shallow_order_search(&child, 0, 252, plies.saturating_sub(1));
+        let v = shallow_order_search(&child, 0, CAPOT_PTS, plies.saturating_sub(1));
         // Sort descending for NS, ascending for EW — one comparison key for both sides.
         scored[n] = (if maximizing { -v } else { v }, card);
         n += 1;
@@ -2338,5 +2347,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ── SRCH-01 : le solveur sous tes règles ──
+
+    /// Identifiant de `house_coinche` (options par défaut), profil pas encore ouvert.
+    fn house_coinche() -> crate::ruleset::RulesetId {
+        use crate::ruleset::{Options, Profile, Ruleset};
+        Ruleset::check(Profile::HouseCoinche, Options::defaults(Profile::HouseCoinche)).unwrap().id()
+    }
+
+    /// Minimax sans élagage, sans équivalence ni table : la référence.
+    fn brute_force(state: &GameState) -> i16 {
+        if state.is_terminal() {
+            return state.points[0] as i16;
+        }
+        let maximizing = GameState::player_team(state.current_player) == 0;
+        let values = CardIter(play::legal_plays(state)).map(|card| {
+            let mut child = *state;
+            play::apply_play(&mut child, card);
+            brute_force(&child)
+        });
+        if maximizing { values.max() } else { values.min() }.unwrap()
+    }
+
+    /// Petites fins de donne (8 à 12 cartes, plis entamés compris) tirées au hasard dans les
+    /// deux profils : `solve` et chaque carte de `solve_with_scores` égalent la force brute,
+    /// et toute carte rendue est légale sous les règles de l'état.
+    #[test]
+    fn solver_matches_brute_force_on_small_endgames_in_both_profiles() {
+        let house = house_coinche();
+        let mut seed = 0x50_1BE5_0001u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut tt = new_tt_buffer();
+        let mut differs = 0;
+        for i in 0..600 {
+            let mine = i % 2 == 1;
+            let mut deck: Vec<Card> = (0..32).collect();
+            for k in (1..32).rev() {
+                deck.swap(k, next() % (k + 1));
+            }
+            let hands: [CardSet; 4] = core::array::from_fn(|p| {
+                deck[p * 8..p * 8 + 8].iter().fold(0, |a, &c| a | card_to_bit(c))
+            });
+            let mut state = GameState::setup_dd((next() % 4) as u8, hands, (next() % 4) as u8);
+            if mine {
+                state.ruleset = house;
+            }
+            let stop = 20 + next() % 5;
+            for _ in 0..stop {
+                let legal = play::legal_plays(&state);
+                let mut m = legal;
+                for _ in 0..next() % legal.count_ones() as usize {
+                    m &= m - 1;
+                }
+                play::apply_play(&mut state, m.trailing_zeros() as Card);
+            }
+            let expected = brute_force(&state);
+            assert_eq!(solve(&state)[0] as i16, expected, "solve, tes règles : {mine}");
+            assert_eq!(solve_reuse_tt(&state, &mut tt)[0] as i16, expected);
+            let legal = play::legal_plays(&state);
+            let scores = solve_with_scores(&state, Some(&mut tt));
+            assert_eq!(scores.count, legal.count_ones() as usize);
+            for &(card, value) in &scores.scores[..scores.count] {
+                assert_ne!(legal & card_to_bit(card), 0, "carte illégale rendue");
+                let mut child = state;
+                play::apply_play(&mut child, card);
+                assert_eq!(value, brute_force(&child), "carte {card}, tes règles : {mine}");
+            }
+            assert_ne!(legal & card_to_bit(solve_best_card(&state)), 0);
+            if mine {
+                let legacy = GameState { ruleset: Default::default(), ..state };
+                differs += usize::from(brute_force(&legacy) != expected);
+            }
+        }
+        // La légalité de tes règles change bien la valeur de certaines fins de donne.
+        assert!(differs > 5, "trop peu de positions où le profil compte : {differs}");
     }
 }

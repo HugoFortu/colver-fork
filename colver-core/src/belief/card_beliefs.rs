@@ -257,7 +257,21 @@ impl CardBeliefs {
         let card_s = card_suit_u8(card);
 
         // === Hard constraints from following rules ===
-        if state.trick_count > 0 {
+        if state.trick_count > 0 && crate::play::legality(state) == crate::ruleset::LegalityPolicy::House {
+            // Tes règles : la déduction du moteur, seule source (sous-coupe obligatoire,
+            // montée de qui coupe sous son partenaire maître). Les copies ci-dessous
+            // décrivent upstream_legacy.
+            debug_assert_eq!(state.current_player, player);
+            let d = crate::play::play_deduction(state, card);
+            for suit_idx in 0..4u8 {
+                if d.voids & (1 << suit_idx) != 0 {
+                    self.mark_void(player, suit_idx);
+                }
+            }
+            if let Some(best_rank) = d.trump_ceiling {
+                self.apply_trump_ceiling(player, state.contract.trump, best_rank);
+            }
+        } else if state.trick_count > 0 {
             // Not the leader - check if they followed suit
             let lead_card = state.current_trick[state.trick_lead as usize];
             let lead_suit = card_suit(lead_card);

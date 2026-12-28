@@ -44,7 +44,7 @@ use rand::RngCore;
 use crate::agent::AgentError;
 use crate::card::card_count;
 use crate::determinize::determinize_greedy;
-use crate::playgen::infer::{PlaygenModel, PlaygenSampler};
+use crate::playgen::infer::{playgen_supports, PlaygenModel, PlaygenSampler};
 use crate::state::GameState;
 
 /// Hidden-card assignment for all four seats, as `CardSet` bitmasks of the
@@ -187,6 +187,7 @@ impl WorldSource for LocalPlaygenSource {
         n: usize,
         rng: &mut dyn RngCore,
     ) -> Result<Vec<World>, AgentError> {
+        require_playgen_profile(state)?;
         // The transformer streams its weights once per token step for the
         // whole batch, so sampling is done in lockstep chunks.
         const BATCH: usize = 16;
@@ -201,6 +202,18 @@ impl WorldSource for LocalPlaygenSource {
             out.extend(batch);
         }
         Ok(retain_valid(out, state, observer))
+    }
+}
+
+/// Voir [`playgen_supports`] : erreur explicite plutôt que des mondes faux.
+fn require_playgen_profile(state: &GameState) -> Result<(), AgentError> {
+    if playgen_supports(state) {
+        Ok(())
+    } else {
+        Err(AgentError::WorldSource(format!(
+            "modèle playgen entraîné sous upstream_legacy, règles de la donne {} non prises en charge",
+            state.ruleset.as_u8()
+        )))
     }
 }
 
@@ -349,6 +362,7 @@ impl WorldSource for SidecarWorldSource {
         n: usize,
         _rng: &mut dyn RngCore,
     ) -> Result<Vec<World>, AgentError> {
+        require_playgen_profile(state)?;
         let worlds = self.worlds_unfiltered(observer, n)?;
         Ok(retain_valid(worlds, state, observer))
     }
