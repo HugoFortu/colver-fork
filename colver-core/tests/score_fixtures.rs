@@ -300,7 +300,6 @@ fn every_house_fixture_is_read_and_owned_by_one_ticket() {
 }
 
 #[test]
-#[ignore = "SCO-01 : score coinche maison sans annonces"]
 fn house_fixtures_sco_01() {
     check_owned("SCO-01");
 }
@@ -416,10 +415,22 @@ fn legacy_policy_refuses_what_upstream_legacy_does_not_have() {
 #[test]
 fn house_policies_are_not_implemented_yet() {
     let f = house_fixtures().remove(0);
-    for policy in [ScoringPolicy::Coinche, ScoringPolicy::Contree, ScoringPolicy::Classic] {
+    for policy in [ScoringPolicy::Contree, ScoringPolicy::Classic] {
         let err = score_deal(policy, &outcome(&f, 0)).unwrap_err();
         assert!(err.to_string().contains("not implemented"), "{policy:?} : {err}");
     }
+}
+
+/// La coinche de tes règles refuse ce qui n'est pas encore à elle : la générale
+/// (GEN-02), le capot à 260 (contrée) et la prise classique.
+#[test]
+fn coinche_policy_refuses_what_belongs_to_other_tickets() {
+    let base = house_fixtures().remove(0); // S01
+    let refused = |f: Fixture| score_deal(ScoringPolicy::Coinche, &outcome(&f, 0)).is_err();
+    assert!(!refused(base.clone()));
+    assert!(refused(Fixture { contract: ContractKind::Generale, ..base.clone() }), "générale");
+    assert!(refused(Fixture { contract: ContractKind::Capot(260), ..base.clone() }), "capot 260");
+    assert!(refused(Fixture { contract: ContractKind::Take, ..base }), "prise classique");
 }
 
 // ── Propriétés sur des donnes jouées ──
@@ -482,4 +493,60 @@ fn played_deals_read_as_consistent_outcomes() {
         scored += 1;
     }
     assert!(scored > 1000 && sweeps > 0, "{scored} donnes marquées, {sweeps} capots");
+}
+
+/// SCO-01 : donnes jouées au hasard sous `house_coinche` (atout couleur, sans
+/// annonces) : aucun score négatif, et le critère de réussite est celui du §7.1.
+#[test]
+fn house_coinche_deals_never_score_negative() {
+    use colver_core::ruleset::RulesetId;
+    use colver_core::scoring::deal_breakdown;
+    use colver_core::state::GameState;
+
+    // house_coinche sans option : 1 × 8 (voir `RulesetId`).
+    let house = RulesetId::from_raw(8);
+    assert_eq!(house.rules().unwrap().scoring, ScoringPolicy::Coinche);
+    let (mut scored, mut made, mut doubled) = (0, 0, 0);
+    for i in 0..3000u64 {
+        let mut rng = SplitMix64(0xC014_C4E0_0000_0000 ^ i);
+        let mut cards: [u8; 32] = core::array::from_fn(|c| c as u8);
+        for k in (1..32).rev() {
+            cards.swap(k, (rng.next() % (k as u64 + 1)) as usize);
+        }
+        let mut hands = [0u32; 4];
+        for (k, &c) in cards.iter().enumerate() {
+            hands[k / 8] |= 1 << c;
+        }
+        let mut state = GameState::new((i % 4) as u8, hands);
+        state.ruleset = house;
+        while !state.is_terminal() {
+            let mask = state.legal_actions();
+            let pool = if mask & !1 != 0 && rng.next() % 2 == 0 { mask & !1 } else { mask };
+            let mut m = pool;
+            for _ in 0..rng.next() % pool.count_ones() as u64 {
+                m &= m - 1;
+            }
+            state.step(m.trailing_zeros() as u8);
+        }
+        if state.contract.value == 0 {
+            continue;
+        }
+        let b = deal_breakdown(&state).unwrap();
+        assert!(b.credited.iter().all(|&s| s >= 0), "donne {i} : {b:?}");
+        let taker = state.contract.team as usize;
+        let p_t = b.trick_points[taker];
+        let expect_made = if state.contract.value == 25 {
+            b.sweep.team() == Some(taker as u8)
+        } else {
+            p_t >= 82 && p_t + b.belote[taker] >= b.contract_value
+        };
+        assert_eq!(b.made, expect_made, "donne {i} : {b:?}");
+        assert_eq!(b.credited, state.deal_score().scores, "donne {i}");
+        scored += 1;
+        made += usize::from(b.made);
+        doubled += usize::from(b.multiplier > 1);
+    }
+    // Les enchères aléatoires montent haut et contrent presque toujours : peu de
+    // réussites, mais assez pour exercer la branche.
+    assert!(scored > 1000 && made > 20 && doubled > 100, "{scored} donnes, {made} réussies, {doubled} contrées");
 }

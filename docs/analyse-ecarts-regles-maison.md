@@ -144,7 +144,7 @@ absentes) :
 | S16 | 0/282 | 0/282 | — |
 | S17 | 424/0 | 362/0 | coinché |
 
-**5 fixtures sur 17 concordent.** Le score doit être réécrit comme une politique par profil, l'actuel
+**5 fixtures sur 17 concordent** (barème de Colver). **SCO-01** : la politique `ScoringPolicy::Coinche` rend S01, S02, S05, S06, S08–S13, S16, S17 et S20 exacts ; S03, S04, S07 et S21 aussi, la formule comptant déjà les annonces (leur groupe reste à ANN-04). Le score doit être réécrit comme une politique par profil, l'actuel
 devenant la politique `upstream_legacy`.
 
 Une asymétrie volontaire est à verrouiller par les tests : un capot réalisé par le **preneur** ne

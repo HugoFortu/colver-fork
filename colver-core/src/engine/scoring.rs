@@ -329,9 +329,8 @@ impl std::error::Error for ScoringError {}
 pub fn score_deal(policy: ScoringPolicy, outcome: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
     match policy {
         ScoringPolicy::Legacy => legacy_score(outcome),
-        ScoringPolicy::Coinche | ScoringPolicy::Contree | ScoringPolicy::Classic => {
-            Err(ScoringError::NotImplemented(policy))
-        }
+        ScoringPolicy::Coinche => coinche_score(outcome),
+        ScoringPolicy::Contree | ScoringPolicy::Classic => Err(ScoringError::NotImplemented(policy)),
     }
 }
 
@@ -438,6 +437,85 @@ fn legacy_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
         capot_bonus,
         belote: belote_counted,
         announcements: [0, 0],
+        credited,
+    })
+}
+
+/// Barème de la coinche de tes règles (`house-rules.md` §7.1, ARB-05 ; ticket SCO-01).
+///
+/// - Réussite d'un contrat en points : `P_T ≥ 82` **et** `P_T + A_T + B_T ≥ C` ; d'un
+///   capot : les huit plis au camp preneur. 81/81 est donc toujours une chute.
+/// - Réussite ordinaire : `T = P_T + C + A_T + B_T`, `D = P_D + A_D + B_D`.
+/// - Réussite coinchée ou surcoinchée : `T = M × (P_T + C + A_T + B_T)`, `D = B_D`
+///   (ARB-05 a : les annonces de la défense sont perdues).
+/// - Chute : `T = B_T` (annonces du preneur perdues, belote protégée) ;
+///   `D = M × (162 + C + A_D + B_D + prime)`, prime = 90 si la défense a fait capot
+///   (ARB-05 b et c : prime et belote de la défense dans l'assiette multipliée).
+/// - Les huit plis du preneur valent 162 : aucune prime de capot pour lui, et un
+///   capot ou une générale non annoncés ne changent pas le contrat.
+///
+/// La générale annoncée (GEN-02) n'est pas encore marquée.
+fn coinche_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
+    let unsupported = |what| {
+        Err(ScoringError::Unsupported {
+            policy: ScoringPolicy::Coinche,
+            what,
+        })
+    };
+    let c = o.contract;
+    let (contract_value, is_capot_contract) = match c.kind {
+        ContractKind::Points(v) => (v as i16, false),
+        ContractKind::Capot(250) => (250, true),
+        ContractKind::Capot(_) => return unsupported("this capot value"),
+        ContractKind::Generale => return unsupported("generale contracts yet"),
+        ContractKind::Take => return unsupported("take contracts"),
+    };
+    let mult = crate::ruleset::BiddingPolicy::Coinche
+        .multiplier(c.doubling.level())
+        .expect("trois niveaux de contre en coinche");
+
+    let taker = c.team as usize;
+    let defense = 1 - taker;
+    let [p, a, b] = [o.trick_points, o.announcements, o.belote];
+    let sweep_team = o.sweep.team();
+
+    let made = if is_capot_contract {
+        sweep_team == Some(c.team)
+    } else {
+        p[taker] >= 82 && p[taker] + a[taker] + b[taker] >= contract_value
+    };
+
+    let mut credited = [0i16; 2];
+    let mut announcements = [0i16; 2];
+    let mut capot_bonus = [0i16; 2];
+    if made {
+        credited[taker] = mult * (p[taker] + contract_value + a[taker] + b[taker]);
+        announcements[taker] = a[taker];
+        if mult == 1 {
+            credited[defense] = p[defense] + a[defense] + b[defense];
+            announcements[defense] = a[defense];
+        } else {
+            credited[defense] = b[defense];
+        }
+    } else {
+        if sweep_team == Some(defense as u8) {
+            capot_bonus[defense] = CAPOT_BONUS;
+        }
+        credited[taker] = b[taker];
+        credited[defense] = mult * (TOTAL_PTS + contract_value + a[defense] + b[defense] + capot_bonus[defense]);
+        announcements[defense] = a[defense];
+    }
+
+    Ok(ScoreBreakdown {
+        trick_points: p,
+        sweep: o.sweep,
+        made,
+        contract_value,
+        multiplier: mult,
+        capot_bonus,
+        // La belote est toujours gardée par son camp (§6).
+        belote: b,
+        announcements,
         credited,
     })
 }
@@ -853,6 +931,91 @@ mod tests {
         assert_eq!(DealOutcome::from_state(&state).sweep, Sweep::Team(1));
     }
 
+    // ── SCO-01 : score de la coinche sous tes règles ──
+
+    fn coinche(kind: ContractKind, team: u8, doubling: Doubling, p: [i16; 2], sweep: Sweep, b: [i16; 2], a: [i16; 2]) -> ScoreBreakdown {
+        let outcome = DealOutcome {
+            contract: ScoredContract { kind, team, declarer: team, doubling },
+            trick_points: p,
+            sweep,
+            belote: b,
+            announcements: a,
+        };
+        score_deal(ScoringPolicy::Coinche, &outcome).unwrap()
+    }
+
+    #[test]
+    fn coinche_breakdown_explains_each_case() {
+        use ContractKind::*;
+        use Doubling::*;
+        // Réussite ordinaire : chacun garde ses points, belote et annonces.
+        let b = coinche(Points(110), 1, None, [72, 90], Sweep::None, [0, 20], [0, 0]);
+        assert_eq!((b.made, b.contract_value, b.multiplier), (true, 110, 1));
+        assert_eq!((b.belote, b.capot_bonus, b.credited), ([0, 20], [0, 0], [72, 220]));
+        // Réussite surcoinchée : T = 4 × (P + C + A + B), la défense garde sa belote
+        // (ARB-05 a : ses annonces sont perdues).
+        let b = coinche(Points(100), 0, Surcoinche, [112, 50], Sweep::None, [0, 20], [0, 50]);
+        assert_eq!((b.multiplier, b.announcements, b.credited), (4, [0, 0], [848, 20]));
+        // Chute : le preneur garde sa belote, perd ses annonces ; la défense prend
+        // M × (162 + C + A_D + B_D). ARB-05 c : la belote de la défense est multipliée.
+        let b = coinche(Points(140), 0, Coinche, [90, 72], Sweep::None, [20, 0], [20, 0]);
+        assert!(!b.made, "90 + 20 + 20 < 140");
+        assert_eq!((b.announcements, b.belote, b.credited), ([0, 0], [20, 0], [20, 2 * (162 + 140)]));
+        // Les mêmes annonces et belote font réussir un contrat à 120 (130 ≥ 120).
+        let b = coinche(Points(120), 0, Coinche, [90, 72], Sweep::None, [20, 0], [20, 0]);
+        assert_eq!((b.made, b.credited), (true, [2 * (90 + 120 + 20 + 20), 0]));
+        let b = coinche(Points(120), 0, Coinche, [90, 72], Sweep::None, [0, 20], [0, 0]);
+        assert_eq!(b.credited, [0, 2 * (162 + 120 + 20)]);
+        // ARB-05 b : capot de la défense, prime de 90 dans l'assiette multipliée.
+        let b = coinche(Points(100), 1, Coinche, [162, 0], Sweep::Team(0), [0, 0], [0, 0]);
+        assert_eq!((b.made, b.capot_bonus, b.credited), (false, [90, 0], [704, 0]));
+        // Capot spontané du preneur : base 162, aucune prime, contrat inchangé.
+        let b = coinche(Points(100), 0, None, [162, 0], Sweep::Team(0), [0, 0], [0, 0]);
+        assert_eq!((b.made, b.capot_bonus, b.credited), (true, [0, 0], [262, 0]));
+        // Générale spontanée du partenaire : détectée, contrat et score inchangés.
+        let b = coinche(Points(100), 0, None, [162, 0], Sweep::Player(2), [0, 0], [0, 0]);
+        assert_eq!((b.sweep, b.credited), (Sweep::Player(2), [262, 0]));
+        // Capot annoncé : objectif en plis, 162 + 250.
+        let b = coinche(Capot(250), 0, None, [162, 0], Sweep::Team(0), [0, 0], [0, 0]);
+        assert_eq!((b.made, b.credited), (true, [412, 0]));
+        let b = coinche(Capot(250), 0, None, [152, 10], Sweep::None, [20, 0], [0, 0]);
+        assert_eq!((b.made, b.credited), (false, [20, 162 + 250]));
+        // 81/81 : chute, même si annonces et belote atteignent le contrat.
+        let b = coinche(Points(80), 0, None, [81, 81], Sweep::None, [20, 0], [50, 0]);
+        assert_eq!((b.made, b.credited), (false, [20, 242]));
+    }
+
+    /// Propriété du ticket : aucune donne n'a un score négatif, sur toutes les
+    /// combinaisons de contrat, contre, points, capot, belote et annonces.
+    #[test]
+    fn coinche_scores_are_never_negative() {
+        let mut checked = 0;
+        for kind in (8..=16u16).map(|v| ContractKind::Points(v * 10)).chain([ContractKind::Capot(250)]) {
+            for team in 0..2u8 {
+                for doubling in [Doubling::None, Doubling::Coinche, Doubling::Surcoinche] {
+                    for p in (0..=162i16).step_by(3) {
+                        for sweep in [Sweep::None, Sweep::Team(0), Sweep::Team(1), Sweep::Player(team)] {
+                            let pts = match sweep.team() {
+                                Some(0) => [162, 0],
+                                Some(_) => [0, 162],
+                                None => [p, 162 - p],
+                            };
+                            for b in [[0, 0], [20, 0], [0, 20]] {
+                                for a in [[0, 0], [20, 0], [0, 50], [100, 100]] {
+                                    let s = coinche(kind, team, doubling, pts, sweep, b, a);
+                                    assert!(s.credited.iter().all(|&x| x >= 0), "{kind:?} {pts:?} {s:?}");
+                                    assert!(s.credited[0] + s.credited[1] > 0);
+                                    checked += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 100_000, "{checked}");
+    }
+
     #[test]
     fn sweep_is_read_from_tricks_by_player() {
         assert_eq!(Sweep::from_tricks_by_player([2, 2, 2, 2]), Sweep::None);
@@ -871,9 +1034,12 @@ mod tests {
         // Octet brut qui ne désigne aucune règle.
         state.ruleset = RulesetId::from_raw(255);
         assert_eq!(deal_breakdown(&state), Err(ScoringError::InvalidRuleset(255)));
-        // house_coinche sans option (8) : déclaré, pas encore marqué.
+        // house_contree sans option (2 × 8) : déclaré, pas encore marqué (CON-01).
+        state.ruleset = RulesetId::from_raw(16);
+        assert_eq!(deal_breakdown(&state), Err(ScoringError::NotImplemented(ScoringPolicy::Contree)));
+        // house_coinche sans option (8) : marqué depuis SCO-01.
         state.ruleset = RulesetId::from_raw(8);
-        assert_eq!(deal_breakdown(&state), Err(ScoringError::NotImplemented(ScoringPolicy::Coinche)));
+        assert_eq!(deal_breakdown(&state).map(|b| b.credited), Ok([200, 62]));
     }
 
     #[test]
