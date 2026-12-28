@@ -54,6 +54,11 @@ pub enum Rank {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContractType {
     Color(Suit),
+    /// Tout-atout (TRU-01) : chaque couleur se joue comme un atout, mais seule la
+    /// couleur demandée peut gagner le pli.
+    AllTrump,
+    /// Sans-atout (TRU-01) : aucun atout, seule la couleur demandée peut gagner.
+    NoTrump,
 }
 
 // Suit masks: extract 8 bits for a given suit from a CardSet.
@@ -65,6 +70,10 @@ pub const SUIT_SHIFT: [u8; 4] = [0, 8, 16, 24];
 pub const TRUMP_POINTS: [u8; 8] = [0, 0, 14, 20, 3, 4, 10, 11];
 // Plain:  7=0, 8=0, 9=0,  J=2,  Q=3, K=4, 10=10, A=11
 pub const PLAIN_POINTS: [u8; 8] = [0, 0, 0, 2, 3, 4, 10, 11];
+// Tout-atout (house-rules §2) : 7=0, 8=0, 9=9, J=14, Q=1, K=3, 10=5, A=6 ; 38 par couleur.
+pub const ALL_TRUMP_POINTS: [u8; 8] = [0, 0, 9, 14, 1, 3, 5, 6];
+// Sans-atout (house-rules §2) : 7=0, 8=0, 9=0, J=2, Q=3, K=4, 10=10, A=19 ; 38 par couleur.
+pub const NO_TRUMP_POINTS: [u8; 8] = [0, 0, 0, 2, 3, 4, 10, 19];
 
 /// Trump strength: maps rank index to trump strength (0=weakest, 7=strongest).
 /// Trump order: 7(0) < 8(1) < Q(4) < K(5) < 10(6) < A(7) < 9(2) < J(3)
@@ -149,11 +158,16 @@ pub fn suit_bits(set: CardSet, suit: Suit) -> u8 {
 #[inline]
 pub fn card_points(card: Card, contract_type: ContractType) -> u8 {
     let rank = card_rank(card) as usize;
-    let ContractType::Color(trump) = contract_type;
-    if card_suit(card) == trump {
-        TRUMP_POINTS[rank]
-    } else {
-        PLAIN_POINTS[rank]
+    match contract_type {
+        ContractType::Color(trump) => {
+            if card_suit(card) == trump {
+                TRUMP_POINTS[rank]
+            } else {
+                PLAIN_POINTS[rank]
+            }
+        }
+        ContractType::AllTrump => ALL_TRUMP_POINTS[rank],
+        ContractType::NoTrump => NO_TRUMP_POINTS[rank],
     }
 }
 
@@ -424,6 +438,25 @@ mod tests {
             }
         }
         assert_eq!(total_color, 152);
+    }
+
+    /// TRU-01 : valeurs par mode, dans l'ordre du tableau de `house-rules.md` §2
+    /// (A, 10, R, D, V, 9, 8, 7), et 152 points de cartes dans chaque mode.
+    #[test]
+    fn points_per_mode_follow_the_rules_table() {
+        use Rank::*;
+        let order = [Ace, Ten, King, Queen, Jack, Nine, Eight, Seven];
+        let row = |ct: ContractType, suit: Suit| order.map(|r| card_points(make_card(suit, r as u8), ct));
+        assert_eq!(row(ContractType::Color(Suit::Hearts), Suit::Hearts), [11, 10, 4, 3, 20, 14, 0, 0]);
+        assert_eq!(row(ContractType::Color(Suit::Hearts), Suit::Spades), [11, 10, 4, 3, 2, 0, 0, 0]);
+        for suit in [Suit::Spades, Suit::Hearts, Suit::Diamonds, Suit::Clubs] {
+            assert_eq!(row(ContractType::AllTrump, suit), [6, 5, 3, 1, 14, 9, 0, 0]);
+            assert_eq!(row(ContractType::NoTrump, suit), [19, 10, 4, 3, 2, 0, 0, 0]);
+        }
+        let modes = [0, 1, 2, 3].map(|s| ContractType::Color(Suit::from_u8(s)));
+        for ct in modes.into_iter().chain([ContractType::AllTrump, ContractType::NoTrump]) {
+            assert_eq!(set_points(u32::MAX, ct), 152, "{ct:?}");
+        }
     }
 
     #[test]
