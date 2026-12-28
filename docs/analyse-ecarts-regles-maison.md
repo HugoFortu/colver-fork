@@ -66,15 +66,15 @@ relatives à `colver-core/src/`.
 |---|---|---|
 | 80 à 160 par 10, strictement supérieur, couleur indifférente | identique | Conforme |
 | Passer puis revenir | aucune restriction | Conforme |
-| Pas de surenchère sur sa propre enchère sans enchère intermédiaire | impossible par construction : trois passes ferment avant que le dernier enchérisseur ne reparle | Conforme (ajouter un test qui le démontre) |
+| Pas de surenchère sur sa propre enchère sans enchère intermédiaire | impossible par construction : trois passes ferment avant que le dernier enchérisseur ne reparle | Conforme ; démontré par test dans les trois profils (BID-01) |
 | Quatre passes = donne annulée ; trois passes après contrat = fin | identique | Conforme |
 | Capot 250 en coinche | `value = 25` | Conforme |
-| Capot 260 en contrée | constante 25 | Écart (valeur par profil) |
+| Capot 260 en contrée | constante 25 | Écart (valeur par profil) ; **BID-01** : codé 25, valeur portée par `BiddingPolicy::capot_value` |
 | Générale > capot, valeur 500 | absente | Absent |
 | Coinche uniquement par un adversaire du dernier enchérisseur, à son tour | identique | Conforme |
-| Après coinche : seuls le preneur et son partenaire répondent (ARB-01 pour l'ordre) | les quatre joueurs continuent ; il faut trois passes, dont une du partenaire du coincheur, qui ne peut que passer | Résultat équivalent (le contrat se ferme quand les deux membres du camp preneur ont passé), mais un **tour fantôme** en plus. Il change les séquences d'actions (historiques ML, CFN), pas les issues. À trancher avec ARB-01. |
+| Après coinche : seuls le preneur et son partenaire répondent (ARB-01 pour l'ordre) | les quatre joueurs continuent ; il faut trois passes, dont une du partenaire du coincheur, qui ne peut que passer | Résultat équivalent (le contrat se ferme quand les deux membres du camp preneur ont passé), mais un **tour fantôme** en plus. Il change les séquences d'actions (historiques ML, CFN), pas les issues. À trancher avec ARB-01. **BID-01** : sous tes règles, la parole saute le partenaire du coincheur. |
 | Surcoinche termine les enchères | identique | Conforme |
-| Multiplicateurs 1/2/4 | `coinche_state` 0/1/2 traduit en ×1/×2/×**3** dans `scoring.rs` | Écart |
+| Multiplicateurs 1/2/4 | `coinche_state` 0/1/2 traduit en ×1/×2/×**3** dans `scoring.rs` | Écart ; **BID-01** : facteurs portés par `BiddingPolicy::multiplier` (×4 sous tes règles), appliqués au score par SCO-01 |
 | Coinche d'un capot | permise | Non spécifié pour la générale (voir §4) |
 
 ### 2.3 Jeu de la carte (PLAY-01 à PLAY-09)

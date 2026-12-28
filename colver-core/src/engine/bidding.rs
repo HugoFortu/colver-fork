@@ -1,4 +1,5 @@
 use crate::card::*;
+use crate::ruleset::BiddingPolicy;
 use crate::state::*;
 
 /// Bidding action encoding:
@@ -10,6 +11,11 @@ use crate::state::*;
 ///   Action 41:     COINCHE
 ///   Action 42:     SURCOINCHE
 /// Total: 43 bidding actions (fits in u64 bitmask)
+///
+/// Sous tes règles (`BiddingPolicy::Coinche` et `Contree`, ticket BID-01), les actions
+/// sont les mêmes ; seul l'après-coinche change (ARB-01, voir `apply_bid`). Le capot
+/// reste codé 25 dans le contrat : sa valeur (250 ou 260) et les multiplicateurs sont
+/// portés par la politique (`BiddingPolicy::capot_value`, `BiddingPolicy::multiplier`).
 
 pub const BID_PASS: u8 = 0;
 pub const BID_COINCHE: u8 = 41;
@@ -126,6 +132,17 @@ pub fn apply_bid(state: &mut GameState, action: u8) {
                     state.phase = Phase::Done;
                     return;
                 }
+            } else if state.coinche_state == 1 && answers_only_taking_team(state) {
+                // ARB-01 (tes règles) : après la coinche, seuls le preneur et son
+                // partenaire répondent, dans l'ordre horaire depuis le coincheur. Le
+                // premier accepte : la parole saute le partenaire du coincheur. Le
+                // second accepte : fin des enchères.
+                if state.consecutive_passes >= 2 {
+                    finalize_contract(state);
+                } else {
+                    state.current_player = (state.current_player + 2) % 4;
+                }
+                return;
             } else {
                 // A bid exists
                 if state.consecutive_passes >= 3 {
@@ -160,6 +177,17 @@ pub fn apply_bid(state: &mut GameState, action: u8) {
 
     // Advance to next player
     state.current_player = (state.current_player + 1) % 4;
+}
+
+/// Après une coinche, la parole ne revient-elle qu'au camp preneur (ARB-01) ?
+/// Vrai sous tes règles, faux sous `upstream_legacy`, où les quatre joueurs
+/// continuent jusqu'à trois passes.
+fn answers_only_taking_team(state: &GameState) -> bool {
+    let rules = state
+        .ruleset
+        .rules()
+        .unwrap_or_else(|| panic!("règles de la donne inconnues (id {})", state.ruleset.as_u8()));
+    matches!(rules.bidding, BiddingPolicy::Coinche | BiddingPolicy::Contree)
 }
 
 /// Finalize bidding: set contract and transition to playing phase.
@@ -363,5 +391,173 @@ mod tests {
         assert_eq!(state.phase, Phase::Playing);
         assert_eq!(state.contract.coinche, 1);
         assert_eq!(state.contract.value, 8);
+    }
+
+    // ── BID-01 : enchères sous tes règles ──
+
+    use crate::ruleset::{BiddingPolicy, Options, Profile, Ruleset, RulesetId};
+
+    fn rules_of(profile: Profile) -> RulesetId {
+        Ruleset::check(profile, Options::defaults(profile)).unwrap().id()
+    }
+
+    /// Joue une séquence d'enchères (donneur Ouest : Nord parle en premier) en
+    /// vérifiant que chaque action est légale ; rend l'état et le joueur actif
+    /// avant chaque action.
+    fn script(ruleset: RulesetId, actions: &[u8]) -> (GameState, Vec<u8>) {
+        let mut state = GameState::new(3, [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000]);
+        state.ruleset = ruleset;
+        let mut active = Vec::new();
+        for &a in actions {
+            assert_eq!(state.phase, Phase::Bidding, "enchères déjà finies avant {a}");
+            assert!(legal_bids(&state) & (1 << a) != 0, "action {a} illégale pour {}", state.current_player);
+            active.push(state.current_player);
+            apply_bid(&mut state, a);
+        }
+        (state, active)
+    }
+
+    const N: u8 = 0;
+    const E: u8 = 1;
+    const S: u8 = 2;
+    const W: u8 = 3;
+
+    /// T04 : séquences scriptées → phase, contrat, multiplicateur, joueur actif à
+    /// chaque pas. Celles où tes règles ne changent rien donnent le même résultat
+    /// dans les trois profils.
+    #[test]
+    fn scripted_sequences_without_coinche_are_the_same_in_every_profile() {
+        let p = BID_PASS;
+        for profile in [Profile::UpstreamLegacy, Profile::HouseCoinche, Profile::HouseContree] {
+            let r = rules_of(profile);
+            // Quatre passes : donne annulée.
+            let (s, active) = script(r, &[p, p, p, p]);
+            assert_eq!((s.phase, s.contract.value), (Phase::Done, 0), "{profile}");
+            assert_eq!(active, [N, E, S, W]);
+            // Un contrat, puis trois passes ; l'entame est à gauche du donneur.
+            let (s, active) = script(r, &[encode_bid(8, 0), p, p, p]);
+            assert_eq!(s.phase, Phase::Playing);
+            assert_eq!(s.contract, Contract { trump: 0, value: 8, team: 0, coinche: 0 });
+            assert_eq!((active, s.current_player), (vec![N, E, S, W], N));
+            // Surenchères : Nord reparle après l'enchère intermédiaire de Sud.
+            let (s, active) = script(r, &[encode_bid(8, 0), p, encode_bid(9, 1), p, encode_bid(11, 2), p, p, p]);
+            assert_eq!(s.contract, Contract { trump: 2, value: 11, team: 0, coinche: 0 }, "{profile}");
+            assert_eq!(active, [N, E, S, W, N, E, S, W]);
+            // Capot puis trois passes.
+            let (s, _) = script(r, &[encode_bid(8, 0), encode_bid(25, 3), p, p, p]);
+            assert_eq!((s.contract.value, s.contract.team, s.contract.trump), (25, 1, 3));
+            // Coinche puis surcoinche immédiate du partenaire du preneur.
+            let (s, active) = script(r, &[encode_bid(10, 1), BID_COINCHE, BID_SURCOINCHE]);
+            assert_eq!(s.contract, Contract { trump: 1, value: 10, team: 0, coinche: 2 });
+            assert_eq!(active, [N, E, S]);
+        }
+    }
+
+    /// ARB-01 : après une coinche, seuls le preneur et son partenaire parlent, dans
+    /// l'ordre horaire à partir du coincheur. Le partenaire du coincheur n'a pas de
+    /// tour (le tour « fantôme » d'`upstream_legacy` disparaît).
+    #[test]
+    fn after_a_coinche_only_the_taking_team_answers() {
+        let p = BID_PASS;
+        // Nord prend, Est coinche.
+        let legacy = rules_of(Profile::UpstreamLegacy);
+        let (s, active) = script(legacy, &[encode_bid(8, 0), BID_COINCHE, p, p, p]);
+        assert_eq!((s.phase, s.contract.coinche), (Phase::Playing, 1));
+        assert_eq!(active, [N, E, S, W, N], "upstream_legacy : Ouest a un tour où il ne peut que passer");
+
+        for profile in [Profile::HouseCoinche, Profile::HouseContree] {
+            let r = rules_of(profile);
+            // Sud accepte, Nord accepte : fin, Ouest n'a jamais parlé.
+            let (s, active) = script(r, &[encode_bid(8, 0), BID_COINCHE, p, p]);
+            assert_eq!((s.phase, s.contract.coinche, s.contract.team), (Phase::Playing, 1, 0), "{profile}");
+            assert_eq!(active, [N, E, S, N]);
+            assert_eq!(s.current_player, N, "l'entame reste à gauche du donneur");
+            // Sud accepte, Nord surcoinche : fin immédiate.
+            let (s, active) = script(r, &[encode_bid(8, 0), BID_COINCHE, p, BID_SURCOINCHE]);
+            assert_eq!((s.phase, s.contract.coinche), (Phase::Playing, 2));
+            assert_eq!(active, [N, E, S, N]);
+            // Est prend, Sud coinche : Ouest puis Est répondent, Nord est sauté.
+            let (s, active) = script(r, &[p, encode_bid(9, 2), BID_COINCHE, p, p]);
+            assert_eq!((s.contract.team, s.contract.coinche), (1, 1));
+            assert_eq!(active, [N, E, S, W, E]);
+            // Ouest prend, Nord coinche : Est puis Ouest.
+            let (s, active) = script(r, &[p, p, p, encode_bid(12, 0), BID_COINCHE, p, p]);
+            assert_eq!((s.contract.team, s.contract.value, s.contract.coinche), (1, 12, 1));
+            assert_eq!(active, [N, E, S, W, N, E, W]);
+        }
+    }
+
+    /// Sur des séquences aléatoires : on ne surenchérit jamais sur sa propre enchère
+    /// (quand le dernier enchérisseur reparle, aucune enchère n'est légale), les
+    /// enchères finissent toujours, et sous tes règles le partenaire du coincheur ne
+    /// parle jamais après la coinche.
+    #[test]
+    fn nobody_outbids_themselves_and_bidding_always_ends() {
+        let mut seed = 0xB1D_0001u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let bids: u64 = ((1u64 << 41) - 1) & !1; // actions 1 à 40
+        for profile in [Profile::UpstreamLegacy, Profile::HouseCoinche, Profile::HouseContree] {
+            let r = rules_of(profile);
+            let mut self_turns = 0;
+            for _ in 0..5_000 {
+                let mut state = GameState::new((next() % 4) as u8, [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000]);
+                state.ruleset = r;
+                let mut coincher: Option<u8> = None;
+                let mut steps = 0;
+                while state.phase == Phase::Bidding {
+                    let legal = legal_bids(&state);
+                    if state.last_bid_value > 0 && state.current_player == state.last_bidder {
+                        assert_eq!(legal & bids, 0, "{profile} : surenchère sur soi-même");
+                        self_turns += 1;
+                    }
+                    if let (Some(c), true) = (coincher, profile != Profile::UpstreamLegacy) {
+                        assert_ne!(state.current_player, (c + 2) % 4, "{profile} : le partenaire du coincheur parle");
+                    }
+                    // Passer souvent, pour que les séquences finissent par des passes.
+                    let a = if next() % 3 == 0 {
+                        BID_PASS
+                    } else {
+                        let k = next() % legal.count_ones() as usize;
+                        let mut m = legal;
+                        for _ in 0..k {
+                            m &= m - 1;
+                        }
+                        m.trailing_zeros() as u8
+                    };
+                    if a == BID_COINCHE {
+                        coincher = Some(state.current_player);
+                    }
+                    apply_bid(&mut state, a);
+                    steps += 1;
+                    assert!(steps < 200, "{profile} : enchères sans fin");
+                }
+            }
+            assert!(self_turns > 100, "{profile} : le cas « reparler » doit être exercé ({self_turns})");
+        }
+    }
+
+    /// Multiplicateurs et valeur du capot portés par le profil.
+    #[test]
+    fn multipliers_and_capot_value_come_from_the_profile() {
+        assert_eq!([0, 1, 2].map(|l| BiddingPolicy::Legacy.multiplier(l)), [Some(1), Some(2), Some(3)]);
+        assert_eq!([0, 1, 2].map(|l| BiddingPolicy::Coinche.multiplier(l)), [Some(1), Some(2), Some(4)]);
+        assert_eq!([0, 1, 2].map(|l| BiddingPolicy::Contree.multiplier(l)), [Some(1), Some(2), Some(4)]);
+        assert_eq!([0, 1, 2].map(|l| BiddingPolicy::ClassicTake.multiplier(l)), [Some(1), None, None]);
+        assert_eq!(BiddingPolicy::Legacy.multiplier(3), None);
+        assert_eq!(BiddingPolicy::Legacy.capot_value(), 250);
+        assert_eq!(BiddingPolicy::Coinche.capot_value(), 250);
+        assert_eq!(BiddingPolicy::Contree.capot_value(), 260);
+
+        // Le contrat de la donne en tient compte : capot à 260 en contrée.
+        use crate::scoring::{ContractKind, DealOutcome};
+        let p = BID_PASS;
+        for (profile, value) in [(Profile::UpstreamLegacy, 250), (Profile::HouseCoinche, 250), (Profile::HouseContree, 260)] {
+            let (mut s, _) = script(rules_of(profile), &[encode_bid(25, 0), p, p, p]);
+            s.phase = Phase::Done;
+            assert_eq!(DealOutcome::from_state(&s).contract.kind, ContractKind::Capot(value), "{profile}");
+        }
     }
 }
