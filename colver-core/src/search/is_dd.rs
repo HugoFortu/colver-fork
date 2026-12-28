@@ -19,14 +19,14 @@ use rand::Rng;
 use crate::belief_net::BeliefNet;
 use crate::belief_obs::{self, BELIEF_OBS_DIM, BELIEF_OBS_DIM_V2, BELIEF_OBS_DIM_V3};
 use crate::bid_eval::BidFunction;
-use crate::card::card_count;
+use crate::card::{card_count, EMPTY};
 use crate::card_beliefs::CardBeliefs;
 use crate::determinize::{determinize_greedy, determinize_weighted};
 use crate::dmc_net::DmcNet;
 use crate::dmc_obs::{self, EnvTracking, OBS_DIM_TR};
 use crate::worlds::{World, WorldSource};
-use crate::scoring::{deal_score_delta_with_belote, TOTAL_PTS};
-use crate::solver::{new_tt_buffer, solve_with_scores};
+use crate::scoring::{deal_score_delta_with_belote, generale_score_delta_with_belote, CAPOT_PTS, TOTAL_PTS};
+use crate::solver::{new_tt_buffer, solve_with_scores, SolveScores, TtBuf};
 use crate::state::{GameState, Phase};
 
 /// Ce qu'une recherche IS-DD maximise en agrégeant ses mondes.
@@ -613,6 +613,11 @@ impl IsDdSearch {
     ) -> f64 {
         match objective {
             PlayObjective::CardPoints => ns_card_pts as f64,
+            // Générale : `ns_card_pts` code la réussite (voir `solve_world`).
+            PlayObjective::DealScore if world.contract.is_generale() => {
+                let made = (ns_card_pts == CAPOT_PTS) == (world.contract.team == 0);
+                generale_score_delta_with_belote(world, made, belote) as f64
+            }
             // Le barème du profil du monde, le même que la feuille de marque (RUL-02).
             PlayObjective::DealScore => deal_score_delta_with_belote(world, ns_card_pts, belote) as f64,
         }
@@ -1129,7 +1134,7 @@ impl IsDdSearch {
             // Resolved position: beliefs uniquely determine all card locations.
             // Single DD solve gives the exact answer — no determinization needed.
             if let Some(resolved) = self.try_resolve_position(state, observer) {
-                let scores = solve_with_scores(&resolved, Some(&mut self.tt_buf));
+                let scores = solve_world(&resolved, &mut self.tt_buf);
                 let belote = self.world_belote_for(&resolved, config.objective);
                 let mut card_scores = Vec::new();
                 let mut best_action = legal.trailing_zeros() as u8;
@@ -1535,12 +1540,12 @@ fn solve_worlds(
     if parallel {
         worlds
             .par_iter()
-            .map_init(new_tt_buffer, |tt, s| solve_with_scores(s, Some(tt)))
+            .map_init(new_tt_buffer, |tt, s| solve_world(s, tt))
             .collect()
     } else {
         worlds
             .iter()
-            .map(|s| solve_with_scores(s, Some(tt_buf)))
+            .map(|s| solve_world(s, tt_buf))
             .collect()
     }
 }
@@ -1553,8 +1558,34 @@ fn solve_worlds(
 ) -> Vec<crate::solver::SolveScores> {
     worlds
         .iter()
-        .map(|s| solve_with_scores(s, Some(tt_buf)))
+        .map(|s| solve_world(s, tt_buf))
         .collect()
+}
+
+/// Résolution d'un monde déterminisé : le solveur DD en points, ou, pour une générale
+/// (GEN-03), la recherche booléenne de `generale`, dont l'objectif n'est pas monotone
+/// en points. Son résultat est rendu dans la même échelle : 252 points au camp du
+/// déclarant si la générale est réussie après ce coup, 0 sinon. Ces points ne sont
+/// pas ceux du monde ; `world_value` les relit comme une réussite ou une chute, et
+/// ils départagent les coups dans le bon sens.
+fn solve_world(world: &GameState, tt_buf: &mut TtBuf) -> SolveScores {
+    if !world.contract.is_generale() {
+        return solve_with_scores(world, Some(tt_buf));
+    }
+    let declarer_ns = world.contract.team == 0;
+    let mut result = SolveScores { scores: [(EMPTY, 0); 8], count: 0, best_card: EMPTY };
+    for (card, made) in crate::generale::generale_root_scores(world) {
+        let ns_pts = if made == declarer_ns { CAPOT_PTS } else { 0 };
+        result.scores[result.count] = (card, ns_pts);
+        result.count += 1;
+    }
+    let ours = GameState::player_team(world.current_player) == world.contract.team;
+    let best = result.scores[..result.count]
+        .iter()
+        .find(|&&(_, pts)| (pts == CAPOT_PTS) == (declarer_ns == ours))
+        .unwrap_or(&result.scores[0]);
+    result.best_card = best.0;
+    result
 }
 
 /// Convenience wrapper that creates a temporary IsDdSearch without beliefs.
@@ -1582,6 +1613,54 @@ mod tests {
             None
         } else {
             Some(state)
+        }
+    }
+
+    /// Nord a annoncé une générale à pique avec sept atouts (sans le 7) et l'as de cœur ;
+    /// Est a le 7 d'atout et pas de cœur. Donneur Ouest, Nord entame.
+    fn generale_state() -> GameState {
+        let hands = [0xFE | 1 << 15, 1 | 0x7F << 16, 0x7F << 8 | 1 << 23, 0xFF << 24];
+        let mut state = GameState::new(3, hands);
+        state.ruleset = crate::ruleset::RulesetId::from_raw(12);
+        crate::bid_schema::apply_bid(&mut state, 63).unwrap();
+        assert_eq!(state.current_player, 0);
+        state
+    }
+
+    /// GEN-03 : dans ce monde, atout d'abord réussit et l'as de cœur d'abord chute (Est
+    /// coupe). Chaque coup vaut l'écart du barème : 662 + 20 de belote (Nord a R et D
+    /// d'atout) si la générale passe, −662 + 20 sinon.
+    #[test]
+    fn generale_worlds_are_valued_by_the_generale_objective() {
+        let world = generale_state();
+        let scores = solve_world(&world, &mut new_tt_buffer());
+        assert_eq!(scores.count, 8);
+        assert!(scores.best_card < 8, "meilleure carte {}", scores.best_card);
+        let search = IsDdSearch::new();
+        let belote = [20, 0];
+        for &(card, ns_pts) in &scores.scores[..scores.count] {
+            let value = search.world_value(&world, ns_pts, belote, PlayObjective::DealScore);
+            let expected = if card < 8 { 662.0 + 20.0 } else { 20.0 - 662.0 };
+            assert_eq!(value, expected, "{}", crate::card::card_name(card));
+        }
+    }
+
+    /// IS-DD sur une générale : un coup légal, et des valeurs dans l'échelle du barème
+    /// de la générale (réussie dans tous les mondes : 682 pour les atouts).
+    #[test]
+    fn is_dd_searches_a_generale() {
+        use rand::SeedableRng;
+        let state = generale_state();
+        let config = IsDdConfig { determinizations: 5, parallel: false, ..Default::default() };
+        let mut search = IsDdSearch::new();
+        search.init_deal(&state, 0, false);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        let result = search.search_with_stats(&state, &config, &mut rng);
+        assert!(state.legal_actions() & 1 << result.best_action != 0);
+        for &(card, value) in &result.card_scores {
+            if card < 8 {
+                assert_eq!(value, 682.0, "{}", crate::card::card_name(card));
+            }
         }
     }
 

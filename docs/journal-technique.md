@@ -13,7 +13,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 451 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | GEN-02 |
+| `cargo test -p colver-core` | 459 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | GEN-03 |
 | `cargo test -p colver-session` | 63 passés, 0 échec | GEN-02 |
 
 ## Évolution de la baseline de `colver-core`
@@ -34,6 +34,7 @@ Les autres historiques ont leur propre fichier :
 | ACT-01 | 443 | 57 |
 | GEN-01 | 448 | 57 |
 | GEN-02 | 451 | 56 |
+| GEN-03 | 459 | 56 |
 
 ## Choix par ticket
 
@@ -138,3 +139,23 @@ Les autres historiques ont leur propre fichier :
 - Le test de SCO-01 qui exigeait le refus de la générale « jusqu'à GEN-02 » exige maintenant le refus de la générale coinchée.
 - La générale en contrée (prime de 350, ARB-06) viendra avec CON-01.
 - La recherche lit encore une générale comme chutée : `from_ns_card_points` n'a pas les plis par joueur. À reprendre en GEN-03.
+
+### GEN-03 · Objectif de recherche pour la générale
+- Recherche à part, `search/generale.rs`, plutôt qu'une extension du solveur en points.
+  - La générale est un objectif booléen ; le solveur maximise des points par camp.
+  - Le solveur en points reste intact, donc `upstream_legacy` aussi.
+  - Le camp du déclarant cherche un coup gardant tous les plis au déclarant : le partenaire coopère, dans les limites de la légalité.
+  - La défense cherche un pli. Le premier pli perdu arrête la branche.
+  - Les débuts de pli sont mémorisés par les quatre mains : tant que la générale tient, c'est le déclarant qui entame.
+- API :
+  - `declarer_takes_all` dit si le déclarant fait seul tous les plis ;
+  - `generale_root_scores` le dit pour chaque coup légal.
+- Coût mesuré en release, par position de départ, tous les coups de la racine compris :
+  - mains aléatoires : 42 µs en moyenne, 5 ms au pire ;
+  - mains fortes (quatre atouts maîtres et trois as) : 3,4 ms en moyenne, 34 ms au pire.
+- IS-DD : `solve_world` aiguille un monde en générale vers cette recherche.
+  - Le résultat est rendu dans l'échelle du solveur, 252 points au camp du déclarant si la générale passe, 0 sinon.
+  - `world_value` le relit en réussite ou chute, puis le marque par `scoring::generale_score_delta_with_belote`.
+  - Ces points ne sont pas ceux du monde ; ils ne servent qu'à départager.
+- Enchères : les bots n'annoncent jamais de générale, car leurs stratégies décident au schéma v1. C'est documenté dans `docs/agents.md`. Les humains l'annoncent par la session.
+- Un bot qui annonce la générale demandera deux choses absentes aujourd'hui : un enchérisseur au schéma v2, et un seuil d'évaluation sur les mondes échantillonnés.
