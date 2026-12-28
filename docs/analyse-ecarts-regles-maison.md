@@ -242,7 +242,7 @@ Classés du plus invasif au moins invasif.
 - `Player` / `AgentSpec` / `game_loop` : bonne frontière pour brancher les bots dans la session.
 - IS-DD et IS-MCTS en mondes `uniform`, sur CPU, sans réseau : **le meilleur bot P0** une fois le
   solveur et le score paramétrés par profil.
-- L'arène et les specs TOML, à étendre par profil.
+- L'arène et les specs TOML, à étendre par profil. **AGT-01** : `arena paired --profile`, donnes appariées sous un profil, positions masquées, fautes et latence mesurées ; les specs déclarent leurs profils (`profiles = …`) et aucun modèle n'est accepté hors `upstream_legacy`.
 - Le travail documentaire de `docs/rules-survey/` pour justifier les arbitrages.
 
 ### Ce qui reste lié à `upstream_legacy`
