@@ -501,8 +501,10 @@ impl Ruleset {
         Ruleset::for_profile(profile)
     }
 
-    /// Validation de la combinaison, sans exiger que le profil soit implémenté.
-    fn check(profile: Profile, options: Options) -> Result<Ruleset, RulesetError> {
+    /// Validation de la combinaison, sans exiger que le profil soit implémenté. Les
+    /// tests du moteur s'en servent pour exercer une politique avant que son profil
+    /// soit accepté par [`Ruleset::new`].
+    pub(crate) fn check(profile: Profile, options: Options) -> Result<Ruleset, RulesetError> {
         let Options {
             announcements,
             all_trump_no_trump,
