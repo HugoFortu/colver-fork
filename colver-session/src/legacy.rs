@@ -104,6 +104,11 @@ pub(crate) fn contract_from_engine(contract: &colver_core::state::Contract) -> O
     if contract.value == 0 || contract.trump >= 4 {
         return None;
     }
+    if contract.is_generale() {
+        // Générale (tes règles, GEN-01) : pas d'indice v1, son atout suffit.
+        let trump = Trump::from(Suit::from_index(contract.trump)?);
+        return Some(Contract::Generale { trump });
+    }
     match Action::from_legacy(LegacyAction::Bid(encode_bid(contract.value, contract.trump)))? {
         Action::Bid { contract } => Some(contract),
         _ => None,
@@ -201,6 +206,10 @@ mod tests {
         assert_eq!(
             contract_from_engine(&core(25, 3)),
             Some(Contract::Capot { trump: Trump::Clubs })
+        );
+        assert_eq!(
+            contract_from_engine(&core(colver_core::bidding::GENERALE_VALUE, 2)),
+            Some(Contract::Generale { trump: Trump::Diamonds })
         );
         for index in 1..=40u8 {
             let (value, trump) = decode_bid(index);

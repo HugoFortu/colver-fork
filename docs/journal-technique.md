@@ -13,8 +13,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 443 passés, 0 échec, 57 ignorés. Les ignorés comprennent un doctest et 4 groupes de fixtures de tes règles (ANN-04, GEN-02, CON-01, CLA-02). Corpus compris. | ACT-01 |
-| `cargo test -p colver-session` | 59 passés, 0 échec | ACT-01 |
+| `cargo test -p colver-core` | 448 passés, 0 échec, 57 ignorés. Les ignorés comprennent un doctest et 4 groupes de fixtures de tes règles (ANN-04, GEN-02, CON-01, CLA-02). Corpus compris. | GEN-01 |
+| `cargo test -p colver-session` | 62 passés, 0 échec | GEN-01 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -32,6 +32,7 @@ Les autres historiques ont leur propre fichier :
 | SRCH-01 | 431 | 57 |
 | AGT-01 | 438 | 57 |
 | ACT-01 | 443 | 57 |
+| GEN-01 | 448 | 57 |
 
 ## Choix par ticket
 
@@ -107,3 +108,21 @@ Les autres historiques ont leur propre fichier :
 - `colver-session` passe par le masque v2.
 - Table complète : `colver-session/schema/README.md`.
 - Coût mesuré : 3,8 ns par appel, contre 3,7 ns pour `legal_bids`.
+
+### GEN-01 · Contrat générale et enchères
+- Pas de nouveau champ dans `GameState` (88 octets) :
+  - la générale est codée 50 dans `Contract::value` (`bidding::GENERALE_VALUE`, C = 500), comme 25 pour le capot ;
+  - son déclarant est `last_bidder`, déjà lu comme preneur par le score.
+- `bidding::generale_open` : comme une surenchère, en phase d'enchères, sans coinche en cours (ARB-01) et au-dessus de tout contrat, capot compris.
+- `bidding::apply_generale` : la générale clôt les enchères (ARB-11), sans coinche (ARB-10), et le déclarant entame (ARB-07).
+- La générale n'existe qu'au schéma v2 :
+  - `bid_schema::apply_bid` vérifie le masque, puis applique ; une action refusée renvoie `IllegalBid` sans rien changer ;
+  - `ENGINE_SUPPORTED` contient maintenant les générales à une couleur (63–66) ; à TA et SA (67–68), elles attendent TRU-01 ;
+  - `GameState::step` et `legal_actions` restent en v1 : les agents actuels n'annoncent jamais de générale.
+- Objectif : `DealOutcome::generale_made`, vrai si le déclarant fait seul les huit plis. Le score reste refusé jusqu'à GEN-02, la recherche jusqu'à GEN-03.
+- Session :
+  - les enchères s'appliquent par `apply_bid`, et le contrat du moteur se convertit en `Contract::Generale` ;
+  - les bots avancent leur état sur une générale (qu'ils n'observent pas, faute d'indice v1) ;
+  - leur état rejoué prend maintenant les règles du match. Avant, il retombait sur `upstream_legacy`, un défaut sans effet tant que tes profils restent fermés.
+- `Match::start(Ruleset, seed)` en `pub(crate)` : les tests de la session ouvrent un match sous tes règles par `Ruleset::for_evaluation`.
+- Coût mesuré du masque v2 : 5,1 ns par appel, contre 3,8 ns pour `legal_bids`. Rollouts inchangés.

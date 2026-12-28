@@ -22,6 +22,11 @@ pub const BID_COINCHE: u8 = 41;
 pub const BID_SURCOINCHE: u8 = 42;
 pub const NUM_BID_ACTIONS: usize = 43;
 
+/// Valeur codée d'une générale dans le contrat (C = 500, ARB-07), comme 25 pour le
+/// capot. Elle n'a pas d'indice dans ce schéma (v1) : elle s'annonce par le schéma v2
+/// (`bid_schema::apply_bid`, GEN-01).
+pub const GENERALE_VALUE: u8 = 50;
+
 /// Value indices map to actual bid values (×10).
 pub const BID_VALUES: [u8; 10] = [8, 9, 10, 11, 12, 13, 14, 15, 16, 25];
 // Index 0=80, 1=90, ..., 8=160, 9=capot(250)
@@ -179,6 +184,27 @@ pub fn apply_bid(state: &mut GameState, action: u8) {
     state.current_player = (state.current_player + 1) % 4;
 }
 
+/// L'état permet-il d'annoncer une générale ? Comme une surenchère ordinaire : en phase
+/// d'enchères, sans coinche en cours (ARB-01 : après une coinche, le camp preneur
+/// accepte ou surcoinche), et au-dessus de tout contrat, capot compris. Le profil et le
+/// moteur décident ensuite si la générale existe (`bid_schema::legal_bid_mask`).
+pub fn generale_open(state: &GameState) -> bool {
+    state.phase == Phase::Bidding && state.coinche_state == 0 && state.last_bid_value < GENERALE_VALUE
+}
+
+/// Annonce d'une générale par le joueur actif, à l'atout `suit` : elle clôt aussitôt les
+/// enchères (ARB-11), ne peut être coinchée (ARB-10), et son déclarant entame (ARB-07).
+/// La légalité se vérifie avant (`bid_schema::apply_bid`).
+pub fn apply_generale(state: &mut GameState, suit: u8) {
+    debug_assert!(generale_open(state) && suit < 4);
+    state.last_bid_value = GENERALE_VALUE;
+    state.last_bid_suit = suit;
+    state.last_bidder = state.current_player;
+    state.coinche_state = 0;
+    state.consecutive_passes = 0;
+    finalize_contract(state);
+}
+
 /// Après une coinche, la parole ne revient-elle qu'au camp preneur (ARB-01) ?
 /// Vrai sous tes règles, faux sous `upstream_legacy`, où les quatre joueurs
 /// continuent jusqu'à trois passes.
@@ -199,8 +225,13 @@ fn finalize_contract(state: &mut GameState) {
         coinche: state.coinche_state,
     };
     state.phase = Phase::Playing;
-    // First player to lead is the one after the dealer
-    state.trick_lead = (state.dealer + 1) % 4;
+    // First player to lead is the one after the dealer — sauf en générale, où le
+    // déclarant entame (ARB-07).
+    state.trick_lead = if state.contract.is_generale() {
+        state.last_bidder
+    } else {
+        (state.dealer + 1) % 4
+    };
     state.current_player = state.trick_lead;
     state.trick_count = 0;
     state.current_trick = [EMPTY; 4];

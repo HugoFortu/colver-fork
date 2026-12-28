@@ -5,7 +5,7 @@
 //! ne change ni l'état, ni le générateur, ni l'historique, ni la révision.
 //! Aucune entrée ne peut faire paniquer l'API.
 
-use colver_core::bid_schema::legal_bid_mask;
+use colver_core::bid_schema::{apply_bid, legal_bid_mask};
 use colver_core::card::{card_to_bit, NUM_CARDS};
 use colver_core::{match_end, scoring};
 use colver_core::ruleset::Ruleset;
@@ -65,6 +65,13 @@ impl Match {
     /// La transition renvoyée (révision 0) annonce la donne et remet à chaque siège sa main.
     pub fn create(ruleset: &str, seed: u64) -> Result<(Match, Transition), SessionError> {
         let ruleset = Ruleset::from_name(ruleset).map_err(|_| SessionError::new(ErrorCode::UnsupportedRuleset))?;
+        Ok(Match::start(ruleset, seed))
+    }
+
+    /// Match sous des règles déjà validées. `create` n'accepte que les profils ouverts ;
+    /// les tests de la crate s'en servent pour des profils encore fermés
+    /// (`Ruleset::for_evaluation`).
+    pub(crate) fn start(ruleset: Ruleset, seed: u64) -> (Match, Transition) {
         let mut rng = SplitMix64::new(seed);
         let dealer = rng.below(4) as u8;
         let state = deal(&mut rng, dealer, &ruleset);
@@ -84,7 +91,7 @@ impl Match {
             revision: 0,
             events: m.deal_events(),
         };
-        Ok((m, transition))
+        (m, transition)
     }
 
     /// Révision courante. Elle augmente de 1 à chaque opération acceptée.
@@ -223,25 +230,28 @@ impl Match {
         if self.current_player() != Some(seat) {
             return Err(ErrorCode::NotYourTurn.into());
         }
-        if in_bidding {
-            // Une enchère se valide sur le masque élargi : une forme que le profil ou le
-            // moteur ne permet pas (TA, SA, générale aujourd'hui) est refusée ici.
+        // Une enchère se valide sur le masque v2 : une forme que le profil ou le moteur
+        // ne permet pas (TA et SA aujourd'hui) est refusée ici. Une carte, sur le
+        // masque de jeu du moteur.
+        let index = if in_bidding {
             match action.to_bid_index_v2() {
-                Some(i) if legal_bid_mask(&self.state).contains(i) => {}
+                Some(i) if legal_bid_mask(&self.state).contains(i) => i,
                 _ => return Err(ErrorCode::InvalidAction.into()),
             }
-        }
-        let index = match action.to_legacy() {
-            Some(LegacyAction::Bid(i)) | Some(LegacyAction::Card(i)) => i,
-            None => return Err(ErrorCode::InvalidAction.into()),
+        } else {
+            match action.to_legacy() {
+                Some(LegacyAction::Card(i)) if self.state.legal_actions() & (1u64 << i) != 0 => i,
+                _ => return Err(ErrorCode::InvalidAction.into()),
+            }
         };
-        if self.state.legal_actions() & (1u64 << index) == 0 {
-            return Err(ErrorCode::InvalidAction.into());
-        }
 
         // Validé : seule partie qui modifie l'état.
         let before = self.state;
-        self.state.step(index);
+        if in_bidding {
+            apply_bid(&mut self.state, index).expect("enchère validée sur le masque v2");
+        } else {
+            self.state.step(index);
+        }
         let mut events = vec![EventRecord::public(Event::PlayerActed { seat, action })];
         self.deal_actions.push(SeatAction { seat, action });
         if in_bidding {
@@ -385,7 +395,7 @@ pub(crate) fn deal(rng: &mut SplitMix64, dealer: u8, ruleset: &Ruleset) -> GameS
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use colver_core::card::{card_count, CardIter};
 
     use super::*;
@@ -403,6 +413,58 @@ mod tests {
             world.state.hands[s] = cards.by_ref().take(size as usize).map(card_to_bit).fold(0, |a, b| a | b);
         }
         world
+    }
+
+    /// Match sous la coinche de tes règles, options par défaut (profil encore fermé à
+    /// `create`).
+    pub(crate) fn house_coinche(seed: u64) -> Match {
+        use colver_core::ruleset::{Options, Profile};
+        let ruleset = Ruleset::for_evaluation(Profile::HouseCoinche, Options::defaults(Profile::HouseCoinche)).unwrap();
+        Match::start(ruleset, seed).0
+    }
+
+    fn generale(trump: crate::types::Trump) -> Action {
+        Action::Bid { contract: crate::types::Contract::Generale { trump } }
+    }
+
+    /// GEN-01 : la session propose la générale à une couleur (pas encore à TA ni à SA),
+    /// l'applique, annonce le contrat et donne l'entame au déclarant.
+    #[test]
+    fn generale_is_offered_and_played_under_house_rules() {
+        use crate::types::{Contract, Trump};
+        let mut m = house_coinche(7);
+        let seat = m.current_player().unwrap();
+        let legal = m.legal_actions(seat);
+        for trump in [Trump::Spades, Trump::Hearts, Trump::Diamonds, Trump::Clubs] {
+            assert!(legal.contains(&generale(trump)), "{trump:?}");
+        }
+        for trump in [Trump::AllTrump, Trump::NoTrump] {
+            assert!(!legal.contains(&generale(trump)));
+            let err = m.apply_action(seat, generale(trump), m.revision()).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidAction);
+        }
+        let t = m.apply_action(seat, generale(Trump::Hearts), m.revision()).unwrap();
+        let contract = t.events.iter().find_map(|e| match &e.event {
+            Event::ContractSet { contract } => Some(*contract),
+            _ => None,
+        });
+        let contract = contract.expect("contrat annoncé");
+        assert_eq!((contract.contract, contract.bidder), (Contract::Generale { trump: Trump::Hearts }, seat));
+        assert_eq!(m.phase(), Phase::Play);
+        assert_eq!(m.current_player(), Some(seat), "ARB-07 : le déclarant entame");
+        assert_eq!(m.observe(seat).contract.map(|c| c.contract), Some(Contract::Generale { trump: Trump::Hearts }));
+    }
+
+    /// Sous `upstream_legacy`, la générale reste refusée.
+    #[test]
+    fn generale_is_refused_under_upstream_legacy() {
+        let (mut m, _) = Match::create(UPSTREAM_LEGACY, 7).unwrap();
+        let seat = m.current_player().unwrap();
+        let before = m.clone();
+        let err = m.apply_action(seat, generale(crate::types::Trump::Spades), m.revision()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidAction);
+        assert_eq!(m.revision(), before.revision());
+        assert!(m.state == before.state);
     }
 
     /// T13 : deux mondes qui ne diffèrent que par les cartes cachées d'un siège

@@ -99,13 +99,16 @@ pub struct ScoredContract {
 }
 
 impl ScoredContract {
-    /// Depuis le contrat du moteur (`upstream_legacy` : points 80–160 ou capot 250).
+    /// Depuis le contrat du moteur : points 80–160, capot 250, ou générale (tes règles,
+    /// GEN-01).
     ///
     /// # Panics
     /// Si `contract.coinche` n'est pas 0, 1 ou 2 — le barème historique s'arrêtait
     /// déjà sur ce cas (`unreachable!`).
     pub fn from_legacy(contract: &Contract, declarer: u8) -> ScoredContract {
-        let kind = if contract.is_capot() {
+        let kind = if contract.is_generale() {
+            ContractKind::Generale
+        } else if contract.is_capot() {
             ContractKind::Capot(contract.point_value())
         } else {
             ContractKind::Points(contract.point_value())
@@ -230,6 +233,13 @@ impl DealOutcome {
             sweep,
             belote_bonus(state),
         )
+    }
+
+    /// Objectif d'une générale annoncée : le déclarant fait seul les huit plis (§3, T06).
+    /// Un pli du partenaire la fait chuter, même si le camp fait capot. Sans objet pour un
+    /// autre contrat : `false`.
+    pub fn generale_made(&self) -> bool {
+        self.contract.kind == ContractKind::Generale && self.sweep == Sweep::Player(self.contract.declarer)
     }
 
     /// Donne vue depuis un total N-S **final** en points cartes du moteur (dix de der
