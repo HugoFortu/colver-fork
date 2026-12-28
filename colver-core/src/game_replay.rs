@@ -520,7 +520,15 @@ impl TrumpCeilingTracker {
         let card_s = card_suit_u8(card_played);
         let trump_suit = state.contract.trump;
 
-        if state.trick_count > 0 {
+        if state.trick_count > 0 && crate::play::legality(state) == crate::ruleset::LegalityPolicy::House {
+            // Tes règles : la déduction du moteur, seule source (sous-coupe obligatoire,
+            // montée de qui coupe sous son partenaire maître). La copie ci-dessous décrit
+            // upstream_legacy.
+            debug_assert_eq!(state.current_player, player);
+            let d = crate::play::play_deduction(state, card_played);
+            self.deduced_voids[player as usize] |= d.voids;
+            self.ceiling_mask[player as usize] |= d.absent_trump_ranks();
+        } else if state.trick_count > 0 {
             // Not the leader
             let lead_card = state.current_trick[state.trick_lead as usize];
             let lead_suit_idx = card_suit(lead_card) as u8;

@@ -188,6 +188,15 @@ Classés du plus invasif au moins invasif.
    - La légalité est appelée depuis `engine` ; les deux écarts PLAY se propageront si le solveur
      appelle bien `legal_plays` partout (à vérifier par test : un coup illégal maison ne doit jamais
      être exploré).
+   - **SRCH-01** : bornes et sortie lisent `scoring::{TOTAL_PTS, CAPOT_PTS}` et
+     `play::{LAST_TRICK_BONUS, CAPOT_LAST_TRICK_BONUS}`. La valeur DD reste en points de cartes
+     du moteur (252 au capot) dans tous les profils, le moteur comptant ainsi partout ; le capot
+     de tes règles (162 + 90 en défense) est appliqué par `DealOutcome`, monotone en ces points.
+     Une assertion (debug) vérifie chaque coup exploré ; solveur = force brute sur 600 fins de
+     donne dans les deux profils. `dd_bid` résout sous les règles de la donne et non plus sous
+     celles posées par `setup_dd`. Reste : la sortie E-O de `solve` dérive encore `252 - ns`
+     quand `ns == 0`, faux si N-S gagne un pli à 0 point (défaut d'`upstream_legacy`, non corrigé
+     pour garder le profil bit-identique). TA/SA et générale restent à faire (TRU-xx, GEN-02).
 2. **IS-DD (`search/is_dd.rs`)** convertit les points de cartes DD en score par monde via
    `scoring::deal_score_delta_with_belote`, qui applique la politique de score du profil du monde
    (RUL-02). Son exactitude repose sur la **monotonie** du
@@ -207,6 +216,14 @@ Classés du plus invasif au moins invasif.
    gagnant), `search/rollout.rs`, `bid/maxi.rs`, `rule_player.rs`. **La sous-coupe obligatoire change
    les déductions** (« il a défaussé sans sous-couper, donc il n'a plus d'atout » devient vrai) :
    chacune de ces copies doit devenir dépendante du profil ou être retirée du chemin des profils maison.
+   **SRCH-01** : `play::play_deduction` dit, pour les deux légalités, ce qu'un coup révèle (vides,
+   plafond d'atout) ; un test prouve qu'elle est exacte (une carte est exclue si et seulement si
+   elle aurait rendu le coup illégal). Sous tes règles, `card_beliefs`, `belief_state` et
+   `game_replay` l'appellent, et les vides du moteur (`GameState::voids`) incluent l'atout de qui
+   défausse sans sous-couper : toute déterminisation les respecte. Les sources de mondes playgen
+   (`playgen/infer`, sidecar) refusent les autres profils que `upstream_legacy`. `rule_player`,
+   `rollout` et `maxi` ne choisissent que dans `legal_plays` (vérifié sur 10 000 donnes) ; leurs
+   heuristiques restent celles d'`upstream_legacy`. Sous `upstream_legacy`, rien ne change.
 6. **Score de match à 2000 dans les encodages** : normalisation `/2000` des observations
    d'enchères, probabilité de victoire, seaux de score playgen v3, `bid_train_env`. Changer la cible
    n'invalide pas le moteur, mais rend ces modèles hors distribution à 1000.

@@ -3,6 +3,12 @@ use crate::state::*;
 use crate::ruleset::LegalityPolicy;
 use crate::trick::trick_winner;
 
+/// Dix de der d'une donne sans capot : 152 points de cartes + 10 = 162.
+pub const LAST_TRICK_BONUS: u8 = 10;
+/// Dix de der d'un capot, compté par le moteur dans **tous** les profils (152 + 100 = 252).
+/// Ce qu'un profil fait d'un capot se décide au score (`scoring::DealOutcome`), pas ici.
+pub const CAPOT_LAST_TRICK_BONUS: u8 = 100;
+
 /// Compute legal card plays as a CardSet bitmask.
 ///
 /// Rules:
@@ -138,7 +144,7 @@ fn legal_plays_color(
 /// Politique de légalité des règles de la donne. Lue seulement dans les deux
 /// branches où tes règles diffèrent d'`upstream_legacy` (couleur demandée absente).
 #[inline]
-fn legality(state: &GameState) -> LegalityPolicy {
+pub(crate) fn legality(state: &GameState) -> LegalityPolicy {
     state
         .ruleset
         .rules()
@@ -231,6 +237,72 @@ pub(crate) fn partner_is_master(state: &GameState) -> bool {
     best_seat == partner
 }
 
+/// Ce qu'un coup apprend à **tous** les joueurs sur la main de celui qui le joue, par la
+/// seule légalité : information publique, jamais lue dans une main.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayDeduction {
+    /// Couleurs dont le joueur n'a plus aucune carte (bit i = couleur i).
+    pub voids: u8,
+    /// Le joueur n'a aucun atout plus fort que celui de ce rang (plus haut atout du pli).
+    pub trump_ceiling: Option<u8>,
+}
+
+impl PlayDeduction {
+    /// Rangs d'atout exclus par le plafond, au format de [`HIGHER_TRUMP_MASK`].
+    pub fn absent_trump_ranks(&self) -> u8 {
+        self.trump_ceiling.map_or(0, |r| HIGHER_TRUMP_MASK[r as usize])
+    }
+}
+
+/// Déductions publiques du coup `card` joué par `state.current_player`, `state` étant l'état
+/// **avant** le coup. Une seule source pour les deux légalités :
+///
+/// - les deux : couleur demandée non fournie → vide dans cette couleur ; atout plus faible
+///   que le plus haut du pli quand monter était obligatoire → plafond ;
+/// - `upstream_legacy` : défausse alors que le partenaire n'est pas maître → plus d'atout si
+///   personne n'a coupé, sinon seulement un plafond (« ne pisse pas ») ; atout sous le
+///   partenaire maître → rien (tout est permis) ;
+/// - tes règles (PLAY-02, PLAY-03) : défausse alors que le partenaire n'est pas maître →
+///   **plus d'atout** (sous-coupe obligatoire) ; atout plus faible que le plus haut du pli →
+///   plafond, partenaire maître ou non (qui coupe doit monter s'il le peut).
+///
+/// Les copies historiques (`card_beliefs`, `belief_state`, `game_replay`) gardent leur propre
+/// calcul sous `upstream_legacy`, identique à la branche legacy ci-dessous, et appellent
+/// celle-ci sous tes règles.
+pub fn play_deduction(state: &GameState, card: Card) -> PlayDeduction {
+    let mut d = PlayDeduction::default();
+    if state.trick_count == 0 {
+        return d;
+    }
+    let lead_suit = card_suit(state.current_trick[state.trick_lead as usize]);
+    let trump_suit = state.contract.trump_suit();
+    let suit = card_suit(card);
+    let best = best_trump_rank_on_trick(state, trump_suit);
+    let under_best = |b: u8| TRUMP_STRENGTH[card_rank(card) as usize] < TRUMP_STRENGTH[b as usize];
+
+    if suit == lead_suit {
+        // Atout demandé : monter est obligatoire, partenaire maître ou non.
+        if suit == trump_suit {
+            d.trump_ceiling = best.filter(|&b| under_best(b));
+        }
+        return d;
+    }
+    d.voids |= 1 << (lead_suit as u8);
+    let partner_master = partner_is_master(state);
+    let house = legality(state) == LegalityPolicy::House;
+    if suit != trump_suit {
+        if !partner_master {
+            match best {
+                Some(b) if !house => d.trump_ceiling = Some(b),
+                _ => d.voids |= 1 << (trump_suit as u8),
+            }
+        }
+    } else if house || !partner_master {
+        d.trump_ceiling = best.filter(|&b| under_best(b));
+    }
+    d
+}
+
 /// Get the subset of cards in `hand_in_suit` (which are all in `suit`) that
 /// overtrump the given rank (using trump strength ordering).
 #[inline]
@@ -253,6 +325,21 @@ pub fn apply_play(state: &mut GameState, card: Card) {
         card_name(card)
     );
 
+    // Vides connus, calculés avant de poser la carte. Sous `upstream_legacy`, la seule
+    // couleur demandée ; sous tes règles, tout ce que la légalité apprend aux autres
+    // (`play_deduction`), dont l'atout de qui défausse sans sous-couper : toute
+    // déterminisation qui lit `voids` respecte ainsi la sous-coupe obligatoire.
+    if state.trick_count > 0 {
+        let lead_suit = card_suit(state.current_trick[state.trick_lead as usize]);
+        if card_suit(card) != lead_suit {
+            state.voids[player as usize] |= if legality(state) == LegalityPolicy::House {
+                play_deduction(state, card).voids
+            } else {
+                1 << (lead_suit as u8)
+            };
+        }
+    }
+
     // Remove card from hand
     state.hands[player as usize] &= !bit;
     state.played_cards |= bit;
@@ -260,15 +347,6 @@ pub fn apply_play(state: &mut GameState, card: Card) {
     // Place card in trick
     state.current_trick[player as usize] = card;
     state.trick_count += 1;
-
-    // Track voids: if player didn't follow lead suit, mark void
-    if state.trick_count > 1 {
-        let lead_card = state.current_trick[state.trick_lead as usize];
-        let lead_suit = card_suit(lead_card);
-        if card_suit(card) != lead_suit {
-            state.voids[player as usize] |= 1 << (lead_suit as u8);
-        }
-    }
 
     // Check for belote/rebelote (Q+K of trump)
     check_belote(state, player, card);
@@ -302,9 +380,9 @@ fn resolve_trick(state: &mut GameState) {
         // "Dix de der": last trick bonus.
         // Normal: 10 points. Capot (8 tricks by one team): 100 points.
         if state.tricks_won[team] == 8 {
-            state.points[team] += 100; // capot dix de der
+            state.points[team] += CAPOT_LAST_TRICK_BONUS; // capot dix de der
         } else {
-            state.points[team] += 10; // normal dix de der
+            state.points[team] += LAST_TRICK_BONUS; // normal dix de der
         }
         state.phase = Phase::Done;
     } else {
@@ -1188,5 +1266,140 @@ mod tests {
         assert_eq!(state.points[0], 11); // AH(11) + 7D(0) + 7C(0) + 7S(0) = 11
         assert_eq!(state.trick_lead, 2); // P2 leads next
         assert_eq!(state.trick_count, 0);
+    }
+
+    // ── SRCH-01 : ce qu'un coup apprend aux autres joueurs ──
+
+    /// Cas nommés, atout pique, Sud joue `card` : déduction exacte dans les deux profils.
+    #[test]
+    fn play_deduction_names_what_each_profile_reveals() {
+        let house = house_coinche();
+        let none = PlayDeduction::default();
+        // (nom, pli, main de Sud, carte jouée, legacy, tes règles)
+        let cases: &[(&str, &[Card], &[Card], Card, PlayDeduction, PlayDeduction)] = &[
+            (
+                "adversaire coupe, Sud défausse : plafond legacy, plus d'atout chez toi",
+                &[15, 8, 0], // Ouest A♥, Nord 7♥, Est 7♠ (coupe, maître)
+                &[20, 28],
+                20,
+                PlayDeduction { voids: 0b0010, trump_ceiling: Some(0) },
+                PlayDeduction { voids: 0b0011, trump_ceiling: None },
+            ),
+            (
+                "personne n'a coupé, Sud défausse : plus d'atout dans les deux",
+                &[15, 9, 10], // Ouest A♥ maître, Nord 8♥, Est 9♥
+                &[20, 28],
+                20,
+                PlayDeduction { voids: 0b0011, trump_ceiling: None },
+                PlayDeduction { voids: 0b0011, trump_ceiling: None },
+            ),
+            (
+                "partenaire maître par la coupe, Sud coupe sous lui : plafond chez toi seulement",
+                &[15, 6, 9], // Ouest A♥, Nord 10♠ (maître), Est 8♥
+                &[0, 20],
+                0,
+                PlayDeduction { voids: 0b0010, trump_ceiling: None },
+                PlayDeduction { voids: 0b0010, trump_ceiling: Some(6) },
+            ),
+            (
+                "partenaire maître, Sud défausse : seulement la couleur demandée",
+                &[9, 15, 10], // Ouest 8♥, Nord A♥ (maître), Est 9♥
+                &[0, 20],
+                20,
+                PlayDeduction { voids: 0b0010, trump_ceiling: None },
+                PlayDeduction { voids: 0b0010, trump_ceiling: None },
+            ),
+            (
+                "atout demandé, Sud ne monte pas : plafond dans les deux",
+                &[2, 0, 1], // Ouest 9♠, Nord 7♠, Est 8♠
+                &[4, 20],
+                4,
+                PlayDeduction { voids: 0, trump_ceiling: Some(2) },
+                PlayDeduction { voids: 0, trump_ceiling: Some(2) },
+            ),
+            ("Sud fournit à la couleur : rien", &[9], &[15, 0], 15, none, none),
+        ];
+        for &(name, trick, hand, card, legacy, mine) in cases {
+            let legacy_state = south_to_play(trick, hand);
+            assert_ne!(legal_plays(&legacy_state) & card_to_bit(card), 0, "coup illégal : {name}");
+            assert_eq!(play_deduction(&legacy_state, card), legacy, "upstream_legacy : {name}");
+            let mut house_state = legacy_state;
+            house_state.ruleset = house;
+            assert_ne!(legal_plays(&house_state) & card_to_bit(card), 0, "coup illégal chez toi : {name}");
+            assert_eq!(play_deduction(&house_state, card), mine, "house_coinche : {name}");
+
+            // Les vides tenus par le moteur suivent la même déduction sous tes règles, et la
+            // seule couleur demandée sous upstream_legacy.
+            let (mut a, mut b) = (legacy_state, house_state);
+            apply_play(&mut a, card);
+            apply_play(&mut b, card);
+            let lead_suit = card_suit(trick[0]) as u8;
+            let followed = card_suit(card) as u8 == lead_suit;
+            assert_eq!(a.voids[2], if followed { 0 } else { 1 << lead_suit }, "{name}");
+            assert_eq!(b.voids[2], mine.voids, "{name}");
+        }
+    }
+
+    /// La déduction est **exacte** : sur des donnes aléatoires, une carte `x` est exclue
+    /// de la main du joueur si et seulement si la main `{carte jouée, x}` aurait rendu le
+    /// coup illégal (la main la moins contrainte qui contient les deux). Elle est vraie de
+    /// la main réelle, et sous tes règles les vides du moteur en sont l'union exacte.
+    #[test]
+    fn play_deduction_is_exactly_what_legality_reveals() {
+        let house = house_coinche();
+        let mut seed = 0x5_EA4C_0001u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut seen = [[0usize; 2]; 2]; // [profil][vide d'atout, plafond]
+        for deal in 0..4_000 {
+            let mine = deal % 2 == 1;
+            let mut deck: Vec<Card> = (0..32).collect();
+            for k in (1..32).rev() {
+                deck.swap(k, next() % (k + 1));
+            }
+            let hands = core::array::from_fn(|p| cards(&deck[p * 8..p * 8 + 8]));
+            let mut state = make_playing_state((next() % 4) as u8, hands);
+            if mine {
+                state.ruleset = house;
+            }
+            let trump = state.contract.trump_suit();
+            let mut expected_voids = [0u8; 4];
+            while state.phase == Phase::Playing {
+                let legal = legal_plays(&state);
+                let mut m = legal;
+                for _ in 0..next() % legal.count_ones() as usize {
+                    m &= m - 1;
+                }
+                let card = m.trailing_zeros() as Card;
+                let player = state.current_player as usize;
+                let d = play_deduction(&state, card);
+                let excluded = |x: Card| {
+                    d.voids & (1 << card_suit(x) as u8) != 0
+                        || (card_suit(x) == trump && d.absent_trump_ranks() & (1 << card_rank(x)) != 0)
+                };
+                let on_trick = state.current_trick.iter().filter(|&&c| c != EMPTY).fold(0, |a, &c| a | card_to_bit(c));
+                for x in CardIter(ALL_CARDS & !state.played_cards & !on_trick & !card_to_bit(card)) {
+                    let mut probe = state;
+                    probe.hands[player] = card_to_bit(card) | card_to_bit(x);
+                    let possible = legal_plays(&probe) & card_to_bit(card) != 0;
+                    assert_eq!(excluded(x), !possible, "carte {x}, coup {card}, tes règles : {mine}");
+                }
+                for x in CardIter(state.hands[player]) {
+                    assert!(!excluded(x), "déduction fausse sur la main réelle : {x}");
+                }
+                seen[mine as usize][0] += usize::from(d.voids & (1 << trump as u8) != 0);
+                seen[mine as usize][1] += usize::from(d.trump_ceiling.is_some());
+                expected_voids[player] |= if mine || state.trick_count == 0 {
+                    d.voids
+                } else {
+                    d.voids & (1 << card_suit(state.current_trick[state.trick_lead as usize]) as u8)
+                };
+                apply_play(&mut state, card);
+                assert_eq!(state.voids, expected_voids);
+            }
+        }
+        assert!(seen.iter().flatten().all(|&n| n > 100), "cas trop rares : {seen:?}");
     }
 }

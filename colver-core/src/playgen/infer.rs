@@ -712,6 +712,13 @@ fn winner_so_far_in(trick: &[Card; 4], lead: u8, count: u8, contract: &Contract)
     Some(best_seat)
 }
 
+/// Le transformer playgen a été entraîné sous `upstream_legacy` et recopie sa légalité
+/// (`legal_for_hand`, déductions « ne pisse pas » de `GenState`) : ses mondes ne valent pas
+/// pour tes règles, où la sous-coupe obligatoire change ce qu'un coup révèle (SRCH-01).
+pub fn playgen_supports(state: &GameState) -> bool {
+    state.ruleset.profile() == Some(crate::ruleset::Profile::UpstreamLegacy)
+}
+
 fn partner_is_master_in(trick: &[Card; 4], lead: u8, count: u8, contract: &Contract, player: u8) -> bool {
     if count < 2 {
         return false;
@@ -997,6 +1004,12 @@ impl PlaygenSampler {
                     segment: SEG_HEADER,
                 });
             }
+        }
+        // Modèle entraîné sous upstream_legacy, et `legal_for_hand` comme les déductions de
+        // `GenState` recopient sa légalité : sous tes règles ses mondes ignoreraient la
+        // sous-coupe obligatoire (SRCH-01). Le sampler reste mort pour toute la donne.
+        if !playgen_supports(state) {
+            self.dead = true;
         }
     }
 
