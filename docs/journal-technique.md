@@ -13,7 +13,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 462 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-01 |
+| `cargo test -p colver-core` | 464 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-02 |
 | `cargo test -p colver-session` | 63 passés, 0 échec | GEN-02 |
 
 ## Évolution de la baseline de `colver-core`
@@ -36,6 +36,7 @@ Les autres historiques ont leur propre fichier :
 | GEN-02 | 451 | 56 |
 | GEN-03 | 459 | 56 |
 | TRU-01 | 462 | 56 |
+| TRU-02 | 464 | 56 |
 
 ## Choix par ticket
 
@@ -168,3 +169,12 @@ Les autres historiques ont leur propre fichier :
 - Un contrat TA/SA n'est atteignable qu'avec TRU-04. D'ici là, la légalité (`trump_suit`), la belote, le solveur et les heuristiques supposent `trump < 4`.
 - Les donnes du test aléatoire se jouent pli par pli, faute de légalité TA/SA avant TRU-02.
 - Benchmark : pas de régression (rollouts entre 799 et 806 ns).
+
+### TRU-02 · Légalité TA/SA
+- `legal_plays_all_or_no_trump`, choisie par le mode du contrat (`trump` ≥ 4) :
+  - en TA, monter dans la couleur demandée si possible, partenaire compris, avec les fonctions de l'atout appliquées à cette couleur ;
+  - en SA, fournir simplement ;
+  - sinon, défausse libre dans les deux modes.
+- `play_deduction` en TA/SA ne rend que le vide de la couleur demandée. Le plafond « rien de plus fort dans cette couleur » en TA n'est pas rendu : `trump_ceiling` ne vaut que pour l'atout couleur, et les croyances qui le lisent attendent TRU-05.
+- `check_belote` ne compte rien en TA/SA. C'est la règle en SA ; les belotes de TA (une par couleur) viennent avec TRU-03.
+- Benchmark inchangé (rollouts autour de 800 ns).

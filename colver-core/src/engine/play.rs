@@ -26,6 +26,8 @@ pub const CAPOT_LAST_TRICK_BONUS: u8 = 100;
 /// `house-rules.md` §4, ticket PLY-01), deux branches changent : 2c devient une
 /// **sous-coupe obligatoire**, et en 2a celui qui choisit de couper doit **monter** sur le
 /// plus haut atout du pli s'il le peut.
+///
+/// En tout-atout et sans-atout (TRU-02, §4) : voir [`legal_plays_all_or_no_trump`].
 pub fn legal_plays(state: &GameState) -> CardSet {
     let hand = state.hands[state.current_player as usize];
     debug_assert!(hand != 0, "Player has no cards");
@@ -37,9 +39,32 @@ pub fn legal_plays(state: &GameState) -> CardSet {
 
     let lead_card = state.current_trick[state.trick_lead as usize];
     let lead_suit = card_suit(lead_card);
+    if state.contract.trump >= TRUMP_ALL {
+        return legal_plays_all_or_no_trump(hand, lead_suit, state);
+    }
     let trump_suit = state.contract.trump_suit();
 
     legal_plays_color(hand, lead_suit, trump_suit, state)
+}
+
+/// Tout-atout : fournir et monter dans la couleur demandée si possible, partenaire
+/// compris (ordre de l'atout, V > 9 > A > 10…). Sans-atout : fournir, sans obligation de
+/// monter. Dans les deux modes, sans la couleur demandée, défausse libre : aucune couleur
+/// ne coupe (`house-rules.md` §4).
+fn legal_plays_all_or_no_trump(hand: CardSet, lead_suit: Suit, state: &GameState) -> CardSet {
+    let in_lead = cards_in_suit(hand, lead_suit);
+    if in_lead == 0 {
+        return hand;
+    }
+    if state.contract.trump == TRUMP_ALL {
+        if let Some(best) = best_trump_rank_on_trick(state, lead_suit) {
+            let higher = overtrump_in_suit(in_lead, lead_suit, best);
+            if higher != 0 {
+                return higher;
+            }
+        }
+    }
+    in_lead
 }
 
 /// Color contract play logic.
@@ -275,6 +300,15 @@ pub fn play_deduction(state: &GameState, card: Card) -> PlayDeduction {
         return d;
     }
     let lead_suit = card_suit(state.current_trick[state.trick_lead as usize]);
+    if state.contract.trump >= TRUMP_ALL {
+        // TA/SA (TRU-02) : seul le vide dans la couleur demandée. En TA, fournir sous la
+        // plus forte carte du pli dirait aussi « rien de plus fort dans cette couleur » ;
+        // `trump_ceiling` ne vaut que pour l'atout couleur, ce plafond attend TRU-05.
+        if card_suit(card) != lead_suit {
+            d.voids |= 1 << (lead_suit as u8);
+        }
+        return d;
+    }
     let trump_suit = state.contract.trump_suit();
     let suit = card_suit(card);
     let best = best_trump_rank_on_trick(state, trump_suit);
@@ -398,6 +432,11 @@ fn resolve_trick(state: &mut GameState) {
 /// Belote is only valid when the SAME player holds both Q and K of trump.
 /// Note: the card has already been removed from the player's hand at this point.
 fn check_belote(state: &mut GameState, player: u8, card: Card) {
+    // Pas de belote en sans-atout ; celles du tout-atout (une par couleur) viennent avec
+    // TRU-03.
+    if state.contract.trump >= TRUMP_ALL {
+        return;
+    }
     let trump_suit = state.contract.trump_suit();
     if card_suit(card) != trump_suit {
         return;
@@ -1401,5 +1440,150 @@ mod tests {
             }
         }
         assert!(seen.iter().flatten().all(|&n| n > 100), "cas trop rares : {seen:?}");
+    }
+
+    // ── TRU-02 : légalité en tout-atout et sans-atout ──
+
+    /// Un cas TA/SA : Sud joue après les cartes `trick` (comme pour PLY-01), sous
+    /// `house_coinche`, et le masque exact attendu.
+    struct ModeCase {
+        name: &'static str,
+        trump: u8,
+        trick: &'static [Card],
+        hand: &'static [Card],
+        legal: &'static [Card],
+    }
+
+    // Pique 0–7, cœur 8–15, carreau 16–23, trèfle 24–31 (7, 8, 9, V, D, R, 10, A).
+    const MODE_CASES: &[ModeCase] = &[
+        ModeCase {
+            name: "TA : monter dans la couleur demandée, partenaire compris",
+            trump: TRUMP_ALL,
+            trick: &[1, 6, 0],     // Ouest 8♠, Nord 10♠ (partenaire maître), Est 7♠
+            hand: &[3, 4, 12, 20], // V♠ D♠ D♥ D♦
+            legal: &[3],
+        },
+        ModeCase {
+            name: "TA : fournir sans pouvoir monter",
+            trump: TRUMP_ALL,
+            trick: &[2, 0, 1],     // Ouest 9♠, Nord 7♠, Est 8♠
+            hand: &[4, 5, 15],     // D♠ R♠ A♥
+            legal: &[4, 5],
+        },
+        ModeCase {
+            name: "TA : monter sur un adversaire, plusieurs cartes plus fortes",
+            trump: TRUMP_ALL,
+            trick: &[22],          // Est 10♦
+            hand: &[16, 18, 19, 23, 12], // 7♦ 9♦ V♦ A♦ D♥
+            legal: &[18, 19, 23],
+        },
+        ModeCase {
+            name: "TA : sans la couleur demandée, défausse libre (pas de coupe)",
+            trump: TRUMP_ALL,
+            trick: &[15, 8, 9],    // Ouest A♥, Nord 7♥, Est 8♥
+            hand: &[3, 18, 29],    // V♠ 9♦ R♣
+            legal: &[3, 18, 29],
+        },
+        ModeCase {
+            name: "SA : fournir, sans obligation de monter",
+            trump: TRUMP_NONE,
+            trick: &[13, 8, 9],    // Ouest R♥, Nord 7♥, Est 8♥
+            hand: &[15, 12, 5],    // A♥ D♥ R♠
+            legal: &[15, 12],
+        },
+        ModeCase {
+            name: "SA : sans la couleur demandée, défausse libre",
+            trump: TRUMP_NONE,
+            trick: &[12, 8, 9],
+            hand: &[3, 18, 29],
+            legal: &[3, 18, 29],
+        },
+    ];
+
+    /// T03 pour TA et SA : masques exacts, et l'entame reste libre.
+    #[test]
+    fn all_trump_and_no_trump_legality_gives_exact_masks() {
+        let house = house_coinche();
+        for case in MODE_CASES {
+            let mut state = south_to_play(case.trick, case.hand);
+            state.ruleset = house;
+            state.contract.trump = case.trump;
+            assert_eq!(legal_plays(&state), cards(case.legal), "{}", case.name);
+        }
+        for trump in [TRUMP_ALL, TRUMP_NONE] {
+            let mut lead = make_playing_state(trump, [0, cards(&[0, 5, 12, 20]), 0, 0]);
+            lead.ruleset = house;
+            assert_eq!(legal_plays(&lead), cards(&[0, 5, 12, 20]));
+        }
+    }
+
+    /// Donnes aléatoires en TA et en SA sous `house_coinche` : le masque suit la règle
+    /// du §4 (fournir, monter en TA, défausse libre sinon), n'est jamais vide, et la
+    /// donne garde ses 32 cartes et ses 162 points (252 au capot). Une défausse marque
+    /// le vide dans la couleur demandée.
+    #[test]
+    fn all_trump_and_no_trump_deals_follow_the_rules() {
+        let house = house_coinche();
+        let mut seed = 0x7A02u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut overtakes = 0;
+        for n in 0..6_000usize {
+            let trump = if n % 2 == 0 { TRUMP_ALL } else { TRUMP_NONE };
+            let mut deck: Vec<u8> = (0..32).collect();
+            for k in (1..32).rev() {
+                deck.swap(k, next() % (k + 1));
+            }
+            let hands = core::array::from_fn(|p| deck[p * 8..p * 8 + 8].iter().fold(0u32, |a, &c| a | 1 << c));
+            let mut state = make_playing_state(trump, hands);
+            state.ruleset = house;
+            state.trick_lead = (n % 4) as u8;
+            state.current_player = state.trick_lead;
+            while state.phase == Phase::Playing {
+                let seat = state.current_player as usize;
+                let hand = state.hands[seat];
+                let mask = legal_plays(&state);
+                assert!(mask != 0 && mask & !hand == 0);
+                if state.trick_count == 0 {
+                    assert_eq!(mask, hand);
+                } else {
+                    let lead_suit = card_suit(state.current_trick[state.trick_lead as usize]);
+                    let follow = cards_in_suit(hand, lead_suit);
+                    let expected = if follow == 0 {
+                        hand
+                    } else if trump == TRUMP_ALL {
+                        // Plus forte carte de la couleur demandée déjà posée, ordre de l'atout.
+                        let best = (0..4)
+                            .map(|s| state.current_trick[s])
+                            .filter(|&c| c != EMPTY && card_suit(c) == lead_suit)
+                            .map(|c| TRUMP_STRENGTH[card_rank(c) as usize])
+                            .max()
+                            .unwrap();
+                        let higher = (0..32u8)
+                            .filter(|&c| follow >> c & 1 == 1 && TRUMP_STRENGTH[card_rank(c) as usize] > best)
+                            .fold(0, |a, c| a | 1 << c);
+                        overtakes += usize::from(higher != 0 && higher != follow);
+                        if higher != 0 { higher } else { follow }
+                    } else {
+                        follow
+                    };
+                    assert_eq!(mask, expected, "donne {n}");
+                }
+                let card = (0..32u8).filter(|&c| mask >> c & 1 == 1).nth(next() % mask.count_ones() as usize).unwrap();
+                let lead_suit = (state.trick_count > 0).then(|| card_suit_u8(state.current_trick[state.trick_lead as usize]));
+                apply_play(&mut state, card);
+                if let Some(suit) = lead_suit.filter(|&s| s != card_suit_u8(card)) {
+                    assert!(state.voids[seat] >> suit & 1 == 1, "vide non noté");
+                }
+            }
+            assert_eq!(state.hands, [0; 4]);
+            assert_eq!(state.played_cards, u32::MAX);
+            let total = state.points[0] + state.points[1];
+            assert!(total == 162 || total == 252, "donne {n} : {total}");
+            assert_eq!(state.belote, [0, 0], "pas de belote en SA, celles de TA viennent avec TRU-03");
+        }
+        assert!(overtakes > 1000, "{overtakes}");
     }
 }
