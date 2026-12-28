@@ -177,6 +177,44 @@ pub struct Stats {
 /// is: [`init_deal`](Player::init_deal) once per deal, then for every action of
 /// **every** seat [`observe`](Player::observe), with
 /// [`decide`](Player::decide) called on the seat to move.
+/// La position telle qu'un siège a le droit de la connaître : sa main réelle, toute
+/// l'information publique réelle, et pour les trois autres sièges une répartition
+/// **canonique** des cartes qu'il ne voit pas (les plus petits indices d'abord, dans
+/// l'ordre des sièges, tailles de main conservées). Un joueur qui ne reçoit que cette
+/// position ne peut pas lire les mains adverses : il lirait des cartes sans rapport avec
+/// la donne. Utilisée par la session (`colver-session`) et par l'arène.
+///
+/// `forced` place une carte dans la main d'un autre siège : celle qu'il est sur le point
+/// de jouer, pour que la position observée reste jouable.
+pub fn masked_view(state: &GameState, viewer: u8, forced: Option<(u8, crate::card::Card)>) -> GameState {
+    use crate::card::{card_to_bit, CardIter, CardSet};
+    let v = viewer as usize;
+    let mut out = *state;
+    let mut pool: CardSet = 0;
+    let mut need = [0usize; 4];
+    for s in (0..4).filter(|&s| s != v) {
+        pool |= state.hands[s];
+        need[s] = state.hands[s].count_ones() as usize;
+        out.hands[s] = 0;
+    }
+    if let Some((seat, card)) = forced {
+        let s = seat as usize;
+        let bit = card_to_bit(card);
+        if s != v && pool & bit != 0 && need[s] > 0 {
+            out.hands[s] |= bit;
+            pool &= !bit;
+            need[s] -= 1;
+        }
+    }
+    let mut cards = CardIter(pool);
+    for s in (0..4).filter(|&s| s != v) {
+        for card in cards.by_ref().take(need[s]) {
+            out.hands[s] |= card_to_bit(card);
+        }
+    }
+    out
+}
+
 pub trait Player: Send {
     /// Human-readable identity, used in logs and result tables.
     fn label(&self) -> &str;

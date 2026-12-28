@@ -58,8 +58,9 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | But | Commande | Remarques |
 |---|---|---|
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
-| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 431 passés, 57 ignorés (dont un doctest et 4 groupes de fixtures maison : ANN-04, GEN-02, CON-01, CLA-02), corpus compris |
+| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 438 passés, 57 ignorés (dont un doctest et 4 groupes de fixtures maison : ANN-04, GEN-02, CON-01, CLA-02), corpus compris |
 | Recherche sous tes règles | `cargo test -p colver-core --test house_search` | ~3 s ; 10 000 donnes `house_coinche` sans coup illégal (joueurs de règles, solveur, IS-DD), mondes compatibles avec la sous-coupe obligatoire |
+| Arène appariée | `cargo run -p colver-core --bin arena --release -- paired house_coinche_p0 house_coinche_fallback --profile house_coinche --deals 1000` | ~2 min sur 12 fils ; mesure, pas un test : à consigner dans `docs/measurements/index.jsonl` |
 | Fixtures de score | `cargo test -p colver-core --test score_fixtures` | < 1 s ; S01–S25 lues dans `house-rules.md`, chacune `#[ignore]` jusqu'à son ticket ; `-- --ignored` montre l'écart restant |
 | Test ciblé | `cargo test -p colver-core <filtre>` | à préférer pendant le développement |
 | Tests de la session | `cargo test -p colver-session` | ~20 s ; schéma JSON, conversion, match validé, vues et événements, snapshot et rejeu, bots (feature `bots`, par défaut), fuzzing |
@@ -79,7 +80,7 @@ le dire et donner la sortie.
 |---|---|
 | `colver-core/src/engine/` | cartes (bitset 32 bits), état, enchères, légalité, plis, score (`scoring.rs` : politiques de score, `DealOutcome` → `ScoreBreakdown`), CFN, profils de règles (`ruleset.rs` : `Ruleset`, empreinte, identifiant d'un octet dans `GameState`) |
 | `colver-core/src/search/` | solveur DD, déterminisation, IS-DD, IS-MCTS |
-| `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs` | `Player`, `AgentSpec` (TOML), boucle de match, sources de mondes |
+| `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs`, `arena.rs` | `Player`, `AgentSpec` (TOML, profils déclarés), position masquée, boucle de match, sources de mondes, arène appariée par profil |
 | `colver-session/` | contrat de session : `Match` validé, vues filtrées, événements, snapshot et rejeu, bots (`Bot`), types lisibles, erreurs stables, conversion vers les indices du moteur ; exemples JSON de référence dans `schema/` |
 | `colver-core/src/{bid,dmc,belief,playgen}/` | observations, réseaux, inférence CPU, entraînement (feature `dmc_train`) |
 | `colver-py/`, `python/colver/` | bindings PyO3 et paquet Python ; `colver.session` expose le contrat de session (`colver-py/src/session.rs`, tests `tests/test_session.py`) |

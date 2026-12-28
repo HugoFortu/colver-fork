@@ -1,0 +1,13 @@
+# Bot de secours sous tes règles (AGT-01).
+#
+# Enchère heuristique et jeu de règles (`rule_player`), sans modèle ni réseau,
+# déterministe. Le jeu `rule` ne lit que l'information d'un vrai joueur ; le jeu
+# `heuristic` lit les quatre mains (il sert aux simulations) et n'a donc rien à
+# faire à une table. Choisit toujours parmi les coups légaux du moteur.
+profiles = "house_coinche, upstream_legacy"
+
+[bid]
+strategy = "heuristic"
+
+[play]
+method = "rule"

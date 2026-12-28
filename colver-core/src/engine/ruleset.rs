@@ -525,6 +525,17 @@ impl Ruleset {
         Ruleset::for_profile(profile)
     }
 
+    /// Règles pour **évaluer** un profil hors partie (arène, mesures du moteur) : la
+    /// combinaison est validée comme par [`Ruleset::new`], mais le profil n'a pas à être
+    /// ouvert. Une partie passe toujours par `new`, qui refuse les profils pas encore
+    /// terminés : la session et l'application n'en voient aucun avant la fin du
+    /// développement. Ce que le moteur ne sait pas encore jouer d'un profil (annonces,
+    /// TA/SA, générale) n'apparaît simplement pas dans la donne : à l'appelant de ne
+    /// demander que les options qu'il veut mesurer.
+    pub fn for_evaluation(profile: Profile, options: Options) -> Result<Ruleset, RulesetError> {
+        Ruleset::check(profile, options)
+    }
+
     /// Validation de la combinaison, sans exiger que le profil soit implémenté. Les
     /// tests du moteur s'en servent pour exercer une politique avant que son profil
     /// soit accepté par [`Ruleset::new`].
@@ -693,6 +704,24 @@ mod tests {
         assert_eq!(
             Ruleset::from_name("house_belote"),
             Err(RulesetError::UnknownProfile("house_belote".into()))
+        );
+    }
+
+    /// L'évaluation accepte les profils fermés, avec la même validation des options ;
+    /// une partie (`new`) les refuse toujours.
+    #[test]
+    fn evaluation_accepts_closed_profiles_but_new_still_refuses_them() {
+        let colour_only = Options { announcements: false, all_trump_no_trump: false, generale: false, ..Options::defaults(Profile::HouseCoinche) };
+        let r = Ruleset::for_evaluation(Profile::HouseCoinche, colour_only).unwrap();
+        assert_eq!(r.id().as_u8(), 8);
+        assert_eq!(r.rules().legality, LegalityPolicy::House);
+        assert_eq!(r.match_end().target, HOUSE_DEFAULT_TARGET);
+        assert_eq!(Ruleset::new(Profile::HouseCoinche, colour_only), Err(RulesetError::NotImplemented(Profile::HouseCoinche)));
+        let bad = Options { announcements: true, ..Options::defaults(Profile::HouseContree) };
+        assert!(matches!(Ruleset::for_evaluation(Profile::HouseContree, bad), Err(RulesetError::UnsupportedOption { .. })));
+        assert_eq!(
+            Ruleset::for_evaluation(Profile::UpstreamLegacy, Options::defaults(Profile::UpstreamLegacy)),
+            Ok(Ruleset::UPSTREAM_LEGACY)
         );
     }
 

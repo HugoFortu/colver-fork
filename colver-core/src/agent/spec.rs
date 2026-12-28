@@ -8,6 +8,8 @@
 //! any script get identical agents from identical specs.
 //!
 //! ```toml
+//! profiles = "upstream_legacy"    # profils où le bot peut s'asseoir (défaut : upstream_legacy)
+//!
 //! [bid]
 //! strategy = "nn"                 # heuristic|improved|improved_v2|improved_v3|smart|maxi|nn|playgen
 //! model = "models/bid_v6_isdd_resume/bid_nn_final.bin"
@@ -33,6 +35,7 @@
 use std::time::Duration;
 
 use crate::bid_eval::BidFunction;
+use crate::ruleset::Profile;
 use crate::is_dd::IsDdConfig;
 use crate::mcts::{MctsConfig, RolloutPolicy};
 use crate::naive_ismcts::NaiveIsMctsConfig;
@@ -293,6 +296,10 @@ pub struct AgentSpec {
     /// Base RNG seed. Each seat derives its own stream from this, so a match
     /// replays exactly.
     pub seed: u64,
+    /// Profils de règles où ce bot peut s'asseoir (`profiles = "a, b"` en tête du
+    /// fichier). Vide = `upstream_legacy` seul : tous les bots historiques ont été
+    /// conçus et entraînés sous ces règles-là.
+    pub profiles: Vec<Profile>,
 }
 
 impl AgentSpec {
@@ -339,6 +346,16 @@ impl AgentSpec {
             let flag = || val == "true";
 
             match (section.as_str(), key) {
+                ("", "profiles") => {
+                    spec.profiles = val
+                        .split(',')
+                        .map(|name| {
+                            Profile::from_name(name.trim()).ok_or_else(|| {
+                                AgentError::Config(format!("unknown profile '{}' in profiles", name.trim()))
+                            })
+                        })
+                        .collect::<Result<_, _>>()?;
+                }
                 ("bid", "strategy") => spec.bid.strategy = val.into(),
                 ("bid", "model") => spec.bid.model = Some(val.into()),
                 ("bid", "hidden") => spec.bid.hidden = int(256) as usize,
@@ -467,7 +484,56 @@ impl AgentSpec {
                 spec.worlds.model = Some(model);
             }
         }
+        for profile in spec.supported_profiles() {
+            spec.check_profile(profile)?;
+        }
         Ok(spec)
+    }
+
+    /// Profils déclarés, `upstream_legacy` si aucun.
+    pub fn supported_profiles(&self) -> Vec<Profile> {
+        if self.profiles.is_empty() {
+            vec![Profile::UpstreamLegacy]
+        } else {
+            self.profiles.clone()
+        }
+    }
+
+    /// Ce bot peut-il s'asseoir à une table de ce profil ? Il doit l'avoir déclaré, et
+    /// hors `upstream_legacy` il ne doit charger aucun modèle ni tirer ses mondes de
+    /// playgen : tous ont été entraînés sous `upstream_legacy` (AI-01 : un modèle ne sert
+    /// que si son profil et sa sémantique sont compatibles).
+    pub fn check_profile(&self, profile: Profile) -> Result<(), AgentError> {
+        if !self.supported_profiles().contains(&profile) {
+            return Err(AgentError::Unsupported(format!(
+                "bot '{}' does not declare profile {profile} (profiles = …)",
+                self.name
+            )));
+        }
+        if profile == Profile::UpstreamLegacy {
+            return Ok(());
+        }
+        let models = [
+            ("bid.model", &self.bid.model),
+            ("bid.play_model", &self.bid.play_model),
+            ("play.model", &self.play.model),
+            ("play.cred_bid_model", &self.play.cred_bid_model),
+            ("play.cred_play_model", &self.play.cred_play_model),
+            ("belief.model", &self.belief.model),
+        ];
+        if let Some((key, _)) = models.iter().find(|(_, m)| m.is_some()) {
+            return Err(AgentError::Unsupported(format!(
+                "{key}: every model was trained under upstream_legacy, not {profile}"
+            )));
+        }
+        let uses_worlds = matches!(self.play.method.as_str(), "isdd" | "dmc_then_isdd")
+            || self.bid.strategy == "rollout";
+        if uses_worlds && self.worlds.kind != WorldSourceKind::Uniform {
+            return Err(AgentError::Unsupported(format!(
+                "worlds.source must be \"uniform\" under {profile}: playgen was trained under upstream_legacy"
+            )));
+        }
+        Ok(())
     }
 
     /// Instantiate this spec for one seat.
@@ -908,6 +974,34 @@ mod tests {
         assert!(AgentSpec::from_toml_str("[worlds]\nsource = \"magic\"\n").is_err());
         let spec = AgentSpec::from_toml_str("[play]\nmethod = \"telepathy\"\n").unwrap();
         assert!(spec.build(0).is_err());
+    }
+    /// AGT-01 : un bot ne s'assied que sur les profils qu'il déclare, et hors
+    /// `upstream_legacy` sans modèle ni mondes playgen.
+    #[test]
+    fn profiles_are_declared_and_models_refused_outside_upstream_legacy() {
+        let legacy = AgentSpec::from_toml_str("[bid]\nstrategy = \"heuristic\"\n").unwrap();
+        assert_eq!(legacy.supported_profiles(), vec![Profile::UpstreamLegacy]);
+        assert!(legacy.check_profile(Profile::UpstreamLegacy).is_ok());
+        assert!(legacy.check_profile(Profile::HouseCoinche).is_err());
+
+        let mine = AgentSpec::from_toml_str(
+            "profiles = \"house_coinche, upstream_legacy\"\n[bid]\nstrategy = \"heuristic\"\n\
+             [play]\nmethod = \"isdd\"\n[worlds]\nsource = \"uniform\"\n",
+        )
+        .unwrap();
+        assert_eq!(mine.supported_profiles(), vec![Profile::HouseCoinche, Profile::UpstreamLegacy]);
+        assert!(mine.check_profile(Profile::HouseCoinche).is_ok());
+        assert!(mine.check_profile(Profile::HouseContree).is_err());
+
+        for refused in [
+            "profiles = \"house_coinche\"\n[bid]\nstrategy = \"nn\"\nmodel = \"m.bin\"\n",
+            "profiles = \"house_coinche\"\n[play]\nmethod = \"isdd\"\n[worlds]\nsource = \"playgen\"\nmodel = \"p.bin\"\n",
+            "profiles = \"house_coinche\"\n[play]\nmethod = \"isdd\"\n",
+            "profiles = \"house_coinche\"\n[belief]\nmodel = \"b.bin\"\n",
+            "profiles = \"house_belote\"\n",
+        ] {
+            assert!(AgentSpec::from_toml_str(refused).is_err(), "{refused}");
+        }
     }
 }
 

@@ -35,6 +35,8 @@ pub mod worlds;
 #[cfg(feature = "rand")]
 pub mod agent;
 #[cfg(feature = "rand")]
+pub mod arena;
+#[cfg(feature = "rand")]
 pub mod game_loop;
 pub mod hand_class;
 pub mod rule_player;

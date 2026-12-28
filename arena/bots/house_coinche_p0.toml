@@ -1,0 +1,25 @@
+# Bot P0 sous tes règles (AGT-01) : enchère heuristique et jeu IS-DD.
+#
+# Mondes `uniform` : tirés sous les seules contraintes publiques (vides connus,
+# dont la sous-coupe obligatoire, belote), sans modèle. Aucun modèle n'a été
+# entraîné sous tes règles, et `AgentSpec::check_profile` refuse ceux
+# d'upstream_legacy. Même enchère que le bot de secours : l'écart mesuré entre
+# les deux vient du jeu de la carte.
+#
+# Mode compte (`time_ms = 0`) : le même nombre de mondes à chaque coup, donc des
+# résultats reproductibles. `parallel = false` : l'arène occupe déjà les cœurs
+# avec des donnes en parallèle.
+profiles = "house_coinche, upstream_legacy"
+
+[bid]
+strategy = "heuristic"
+
+[play]
+method = "isdd"
+time_ms = 0
+determinizations = 20
+objective = "deal_score"
+parallel = false
+
+[worlds]
+source = "uniform"

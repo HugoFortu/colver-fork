@@ -15,7 +15,11 @@
 //!   cargo run --bin arena --release -- round-robin --matches 100 [--bots a,b,c]
 //!   cargo run --bin arena --release -- results [--bot name]
 //!   cargo run --bin arena --release -- trace bot_a bot_b [--deals N]
+//!   cargo run --bin arena --release -- paired bot_a bot_b --profile house_coinche --deals 1000
 //! ```
+//!
+//! `paired` (AGT-01) joue des **donnes** appariées sous un profil, avec les garanties de
+//! [`colver_core::arena`] : positions masquées, actions contrôlées, latence mesurée.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -512,6 +516,7 @@ fn print_usage() {
     eprintln!("  arena round-robin [--matches N] [--bots a,b,c] [--no-save]  Round-robin tournament");
     eprintln!("  arena results [--bot name]                 Show results leaderboard");
     eprintln!("  arena trace <bot_a> <bot_b> [--deals N]   Play same deals with both bots, show diffs");
+    eprintln!("  arena paired <bot_a> <bot_b> [--profile P] [--deals N]  Paired deals under a rules profile");
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --matches N     Matches per direction (default 100)");
@@ -519,7 +524,8 @@ fn print_usage() {
     eprintln!("  --seed N        Base RNG seed (default 42)");
     eprintln!("  --bots a,b,c    Only include these bots in round-robin");
     eprintln!("  --no-save       Don't persist results to CSV (h2h only)");
-    eprintln!("  --deals N       Number of deals to trace (default 50)");
+    eprintln!("  --deals N       Number of deals to trace (default 50; paired: 1000)");
+    eprintln!("  --profile P     paired: rules profile (default upstream_legacy; house_* = colour only)");
 }
 
 fn main() {
@@ -541,6 +547,7 @@ fn main() {
             cmd_results(filter.as_deref());
         }
         "trace" => cmd_trace(&args[2..]),
+        "paired" => cmd_paired(&args[2..]),
         "--help" | "-h" | "help" => print_usage(),
         other => {
             eprintln!("Unknown command: {}", other);
@@ -548,6 +555,68 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// `paired` : donnes appariées sous un profil (AGT-01). Les profils `house_*` sont joués
+/// sans annonces, TA/SA ni générale, que le moteur ne sait pas encore jouer.
+fn cmd_paired(args: &[String]) {
+    use colver_core::arena::{run_paired, PairedConfig};
+    use colver_core::ruleset::{Options, Profile, Ruleset};
+    let names: Vec<&String> = args.iter().take_while(|a| !a.starts_with("--")).collect();
+    if names.len() != 2 {
+        eprintln!("Usage: arena paired <bot_a> <bot_b> [--profile P] [--deals N] [--threads N] [--seed N] [--no-save]");
+        std::process::exit(1);
+    }
+    let bots = load_all_bots();
+    let (a, b) = (find_bot(&bots, names[0]), find_bot(&bots, names[1]));
+    let profile_name = parse_flag(args, "--profile").unwrap_or_else(|| "upstream_legacy".into());
+    let profile = Profile::from_name(&profile_name).unwrap_or_else(|| {
+        eprintln!("Unknown profile '{profile_name}'");
+        std::process::exit(1);
+    });
+    let options = Options { announcements: false, all_trump_no_trump: false, generale: false, ..Options::defaults(profile) };
+    let ruleset = Ruleset::for_evaluation(profile, options).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let config = PairedConfig {
+        ruleset,
+        deals: parse_flag_u32(args, "--deals", 1000),
+        seed: parse_flag_u64(args, "--seed", 42),
+        threads: parse_flag_u32(args, "--threads", default_threads() as u32) as usize,
+    };
+    let start = Instant::now();
+    let report = run_paired(a, b, &config).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let wall = start.elapsed().as_secs_f64();
+    print!("{}", report.summary());
+    println!("Durée : {wall:.1} s sur {} fils", config.threads);
+    if !has_flag(args, "--no-save") {
+        append_paired_csv(&report, wall);
+    }
+}
+
+fn append_paired_csv(report: &colver_core::arena::PairedReport, wall_secs: f64) {
+    use colver_core::arena::percentile;
+    use std::io::Write;
+    let path = "arena/results/paired.csv";
+    let _ = std::fs::create_dir_all("arena/results");
+    let header = !std::path::Path::new(path).exists();
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) else {
+        eprintln!("Cannot write {path}");
+        return;
+    };
+    if header {
+        let _ = writeln!(f, "timestamp,profile,bot_a,bot_b,deals,seed,a_per_deal,ci95,a_faults,b_faults,a_play_p95_ms,b_play_p95_ms,wall_secs");
+    }
+    let (mean, half) = report.a_advantage();
+    let p95 = |v: &[u64]| percentile(v, 0.95).map_or(0.0, |x| x as f64 / 1000.0);
+    let _ = writeln!(f, "{},{},{},{},{},{},{:.2},{:.2},{},{},{:.1},{:.1},{:.1}",
+        now_iso(), report.profile, report.a.name, report.b.name, report.deals.len(), report.seed,
+        mean, half, report.a.faults.len(), report.b.faults.len(),
+        p95(&report.a.play_micros), p95(&report.b.play_micros), wall_secs);
 }
 
 fn parse_flag(args: &[String], flag: &str) -> Option<String> {

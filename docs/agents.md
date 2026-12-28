@@ -106,6 +106,8 @@ fallback sampling. A run that should be 100% playgen and isn't says so.
 The same TOML the arena reads, and what the PyO3 `Agent` takes:
 
 ```toml
+profiles = "upstream_legacy"   # rules profiles this bot may sit at (default: upstream_legacy)
+
 [bid]
 strategy = "nn"        # heuristic|improved|improved_v2|improved_v3|smart|maxi|nn|playgen
 model = "models/bid_v6_isdd_resume/bid_nn_final.bin"
@@ -139,6 +141,32 @@ model = "models/belief_v4_fix_v2.bin"
 ```
 
 Only IS-DD methods consume `[worlds]`; the section is ignored elsewhere.
+
+`profiles` (AGT-01) lists the rules profiles the bot may play. Absent, it is
+`upstream_legacy` alone: every historical bot and model was built for those rules.
+Outside `upstream_legacy`, `AgentSpec::check_profile` refuses any model and any world
+source other than `uniform`, all of them trained under `upstream_legacy`; the parser
+already rejects such a file. `arena/bots/house_coinche_p0.toml` (heuristic bidding,
+IS-DD on uniform worlds) and `arena/bots/house_coinche_fallback.toml` (heuristic
+bidding, `rule` play) are the two `house_coinche` bots. Note that `heuristic` play
+reads all four hands (it was written for rollouts); at a table it only ever sees a
+masked position, so `rule` is the hidden-information choice.
+
+## Paired arena
+
+`arena paired <a> <b> --profile P --deals N` ([arena.rs](../colver-core/src/arena.rs))
+plays the **same deals** twice, each bot taking N-S once, under a rules profile
+(`Ruleset::for_evaluation`: house profiles are accepted there, never in a session; they
+are played without announcements, all-trump/no-trump or générale, which the engine does
+not play yet). Every player receives `agent::masked_view` only, at decisions and
+observations alike; every action is checked against the engine's legal mask, and an
+illegal action, an error or a panic is counted as a fault and replaced by the first legal
+action. Deals and player seeds depend on the seed and the deal index only, so a run
+replays identically on any number of threads. The report gives the per-deal advantage
+with a 95 % interval, paired wins, contract success, faults and decision latency
+(p50/p95/p99, measured while all threads are busy). Rows are appended to
+`arena/results/paired.csv` (not versioned); runs worth keeping go to
+`docs/measurements/index.jsonl`.
 
 ⚠️ **The default is `sidecar`, and the sidecar server is not published.** colver.net
 serves the same playgen model behind a batching HTTP service on a GPU, roughly 50×
