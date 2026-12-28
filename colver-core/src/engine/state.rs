@@ -16,7 +16,8 @@ pub enum Phase {
 pub struct Contract {
     /// 0-3 = suit (Spades/Hearts/Diamonds/Clubs)
     pub trump: u8,
-    /// Encoded value: 0-8 → 80..160 (step 10), 25 = capot (250 points)
+    /// Encoded value: 0-8 → 80..160 (step 10), 25 = capot (250 points), 50 = générale
+    /// (500 points, tes règles seulement : `bidding::GENERALE_VALUE`)
     /// Stored as the actual bid index for simplicity: 80,90,...,160,250
     /// We store raw value / 10 so it fits in u8: 8,9,...,16, 25
     pub value: u8,
@@ -53,6 +54,13 @@ impl Contract {
     #[inline]
     pub fn is_capot(&self) -> bool {
         self.value == 25
+    }
+
+    /// Générale annoncée : le preneur (`GameState::last_bidder`) doit faire seul les
+    /// huit plis.
+    #[inline]
+    pub fn is_generale(&self) -> bool {
+        self.value == crate::bidding::GENERALE_VALUE
     }
 
     #[inline]

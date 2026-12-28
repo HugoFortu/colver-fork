@@ -40,7 +40,8 @@ relatives à `colver-core/src/`.
    représentation dédiée, ce qui touche toutes les signatures qui manipulent le masque.
    **ACT-01 (fait)** : ajout du schéma d'actions v2 (69 actions, masque `BidMask` en `u128`) dans
    `engine/bid_schema.rs`, à côté du v1, qui reste en place. `colver-session` l'utilise. Les modèles,
-   les observations et `GameState::legal_actions` gardent le v1 jusqu'à TRU-01 et GEN-01. Table des
+   les observations et `GameState::legal_actions` gardent le v1 tant qu'aucun modèle n'est entraîné
+   sur le v2 : une générale (GEN-01) ne s'annonce que par `bid_schema::apply_bid`. Table des
    indices : `colver-session/schema/README.md`.
 7. **Le budget `GameState` est serré.** 84 octets aujourd'hui (mesuré par T-001 via
    `get_state_bytes()`) sur 96 autorisés. Or `colver-py` copie l'état brut octet par octet
@@ -74,12 +75,12 @@ relatives à `colver-core/src/`.
 | Quatre passes = donne annulée ; trois passes après contrat = fin | identique | Conforme |
 | Capot 250 en coinche | `value = 25` | Conforme |
 | Capot 260 en contrée | constante 25 | Écart (valeur par profil) ; **BID-01** : codé 25, valeur portée par `BiddingPolicy::capot_value` |
-| Générale > capot, valeur 500 | absente | Absent |
+| Générale > capot, valeur 500 | absente | **GEN-01** : codée 50 dans le contrat (`bidding::GENERALE_VALUE`), annoncée par le schéma v2 (indices 63–66), au-dessus de tout contrat sauf après une coinche ; score en GEN-02 |
 | Coinche uniquement par un adversaire du dernier enchérisseur, à son tour | identique | Conforme |
 | Après coinche : seuls le preneur et son partenaire répondent (ARB-01 pour l'ordre) | les quatre joueurs continuent ; il faut trois passes, dont une du partenaire du coincheur, qui ne peut que passer | Résultat équivalent (le contrat se ferme quand les deux membres du camp preneur ont passé), mais un **tour fantôme** en plus. Il change les séquences d'actions (historiques ML, CFN), pas les issues. À trancher avec ARB-01. **BID-01** : sous tes règles, la parole saute le partenaire du coincheur. |
 | Surcoinche termine les enchères | identique | Conforme |
 | Multiplicateurs 1/2/4 | `coinche_state` 0/1/2 traduit en ×1/×2/×**3** dans `scoring.rs` | Écart ; **BID-01** : facteurs portés par `BiddingPolicy::multiplier` (×4 sous tes règles), appliqués au score par SCO-01 |
-| Coinche d'un capot | permise | Non spécifié pour la générale (voir §4) |
+| Coinche d'un capot | permise | Non spécifié pour la générale (voir §4) ; ARB-10 et ARB-11, **GEN-01** : la générale clôt les enchères, personne ne peut la coincher |
 
 ### 2.3 Jeu de la carte (PLAY-01 à PLAY-09)
 
@@ -272,8 +273,9 @@ Conséquences pour le code, par rapport aux sections précédentes :
 - **ARB-04** : annonce de belote automatique, donc `play::belote_facts` reste valide pour la recherche.
 - **ARB-05** : la prime de capot défense et la belote de la défense entrent dans l'assiette multipliée.
 - **ARB-07** : le déclarant d'une générale entame ; la transition enchères → jeu doit fixer le premier
-  joueur selon le contrat, et non plus toujours `dealer + 1`.
+  joueur selon le contrat, et non plus toujours `dealer + 1`. **GEN-01** : fait.
 - **ARB-10, ARB-11** : après une générale, ni coinche ni enchère : la phase d'enchères se termine.
+  **GEN-01** : fait.
 - **ARB-12** : aucun plafond ; le maximum théorique d'une donne reste sous 4 000 points (capot
   surcoinché avec les meilleures annonces et quatre belotes TA : 4 × (162 + 250 + 350 + 80) = 3 368),
   donc `i16` suffit par donne et le cumul de match passe en `i32`.

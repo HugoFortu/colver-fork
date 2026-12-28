@@ -92,7 +92,9 @@ impl Tracked {
 
     /// Rattrape les actions de la donne en cours que le joueur n'a pas encore observées.
     fn sync(&mut self, m: &Match, viewer: Seat) {
-        let start = GameState::new(m.state.dealer, m.deal_hands);
+        let mut start = GameState::new(m.state.dealer, m.deal_hands);
+        // Les règles du match : sous tes règles, enchères et jeu diffèrent d'upstream_legacy.
+        start.ruleset = m.state.ruleset;
         if self.deal != m.deal_number || self.seen > m.deal_actions.len() {
             self.player.init_deal(&masked(&start, viewer, None));
             self.ctx = MatchContext::new(m.state.dealer);
@@ -101,8 +103,9 @@ impl Tracked {
         }
         let mut real = start;
         for (k, record) in m.deal_actions.iter().enumerate() {
-            let Some(index) = engine_index(record.action) else { break };
-            if k >= self.seen {
+            // Les joueurs observent au schéma v1 : une générale (sans indice v1) n'est pas
+            // observée, mais l'état avance quand même, et le contrat se lit dans l'état.
+            if let (true, Some(index)) = (k >= self.seen, engine_index(record.action)) {
                 let forced = match record.action {
                     Action::PlayCard { card } => Some((record.seat, card.index())),
                     _ => None,
@@ -111,7 +114,13 @@ impl Tracked {
                 self.player.observe(&before, record.seat.index(), index);
                 self.ctx.track(&before, index);
             }
-            real.step(index);
+            match record.action {
+                Action::PlayCard { card } => real.step(card.index()),
+                bid => {
+                    let index = bid.to_bid_index_v2().expect("enchère du journal");
+                    colver_core::bid_schema::apply_bid(&mut real, index).expect("enchère du journal, déjà validée");
+                }
+            }
         }
         self.seen = m.deal_actions.len();
         self.ctx.scores = m.scores;
@@ -343,6 +352,27 @@ mod tests {
             world.state.hands[s] = cards.by_ref().take(size).map(card_to_bit).fold(0, |a, b| a | b);
         }
         world
+    }
+
+    /// GEN-01 : après une générale (sans indice v1), le bot suit la donne et joue une
+    /// carte légale, sans repli.
+    #[test]
+    fn bots_follow_a_deal_after_a_generale() {
+        use crate::types::{Contract, Trump};
+        let mut m = crate::session::tests::house_coinche(11);
+        let seat = m.current_player().unwrap();
+        let generale = Action::Bid { contract: Contract::Generale { trump: Trump::Spades } };
+        m.apply_action(seat, generale, m.revision()).unwrap();
+        let mut bots: Vec<Bot> =
+            Seat::ALL.into_iter().map(|s| Bot::from_toml(s, FALLBACK_SPEC, Duration::from_secs(5))).collect();
+        for _ in 0..8 {
+            let current = m.current_player().unwrap();
+            let bot = &mut bots[current.index() as usize];
+            let decision = bot.decide(&m).unwrap();
+            assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced), "{:?}", decision.source);
+            assert!(m.legal_actions(current).contains(&decision.action));
+            m.apply_action(current, decision.action, m.revision()).unwrap();
+        }
     }
 
     /// Aucun bot ne lit l'état complet : la position qu'il reçoit ne dépend pas
