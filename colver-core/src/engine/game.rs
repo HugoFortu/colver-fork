@@ -40,6 +40,11 @@ impl GameState {
     pub fn deal_score(&self) -> scoring::DealScore {
         scoring::compute_deal_score(self)
     }
+
+    /// Score détaillé de la donne terminée, sous le barème du profil de l'état (RUL-02).
+    pub fn deal_breakdown(&self) -> Result<scoring::ScoreBreakdown, scoring::ScoringError> {
+        scoring::deal_breakdown(self)
+    }
 }
 
 #[cfg(test)]

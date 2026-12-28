@@ -187,7 +187,8 @@ Classés du plus invasif au moins invasif.
      appelle bien `legal_plays` partout (à vérifier par test : un coup illégal maison ne doit jamais
      être exploré).
 2. **IS-DD (`search/is_dd.rs`)** convertit les points de cartes DD en score par monde via
-   `scoring::deal_score_from_card_points` (l. 607-708). Son exactitude repose sur la **monotonie** du
+   `scoring::deal_score_delta_with_belote`, qui applique la politique de score du profil du monde
+   (RUL-02). Son exactitude repose sur la **monotonie** du
    score en fonction des points du preneur (doc l. 50-56). Annonces et belote se replient en
    constantes, ce qui est compatible ; le seuil de 82 et les multiplicateurs aussi. La **générale**,
    où un pli du partenaire fait chuter, ne l'est pas : elle demande un objectif de solveur dédié.

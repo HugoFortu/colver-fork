@@ -401,6 +401,12 @@ impl RulesetId {
         self.0
     }
 
+    /// Depuis un octet brut (état reçu en octets, par exemple). Rien n'est vérifié
+    /// ici : [`RulesetId::rules`] dit si l'octet désigne des règles.
+    pub const fn from_raw(raw: u8) -> RulesetId {
+        RulesetId(raw)
+    }
+
     /// Règles de la donne désignées par cet identifiant, ou `None` s'il n'en désigne aucune.
     #[inline]
     pub fn rules(self) -> Option<&'static DealRules> {
