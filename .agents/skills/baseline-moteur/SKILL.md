@@ -15,7 +15,7 @@ description: Établir, rejouer ou comparer la baseline reproductible du moteur (
 
 ```bash
 cargo check --workspace
-cargo test -p colver-core 2>&1 | tail -40          # baseline 244e842 : 382 passés, 52 ignorés, ~4 min
+cargo test -p colver-core 2>&1 | tail -40          # ~4 min ; baseline à jour : docs/journal-technique.md
 cargo run -p colver-core --bin bench --release      # rollouts/s, 4 charges
 ```
 

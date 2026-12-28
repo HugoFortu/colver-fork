@@ -38,6 +38,10 @@ relatives à `colver-core/src/`.
 6. **Les espaces d'actions dépassent 64 bits.** `legal_actions()` renvoie un `u64`. Avec TA/SA et
    générale, la cible de 69 actions d'enchères ne tient plus. Il faut un `u128` ou une
    représentation dédiée, ce qui touche toutes les signatures qui manipulent le masque.
+   **ACT-01 (fait)** : ajout du schéma d'actions v2 (69 actions, masque `BidMask` en `u128`) dans
+   `engine/bid_schema.rs`, à côté du v1, qui reste en place. `colver-session` l'utilise. Les modèles,
+   les observations et `GameState::legal_actions` gardent le v1 jusqu'à TRU-01 et GEN-01. Table des
+   indices : `colver-session/schema/README.md`.
 7. **Le budget `GameState` est serré.** 84 octets aujourd'hui (mesuré par T-001 via
    `get_state_bytes()`) sur 96 autorisés. Or `colver-py` copie l'état brut octet par octet
    (`get_state_bytes`/`set_state_bytes`). Le `Ruleset` complet ne peut donc pas vivre dans
@@ -207,7 +211,9 @@ Classés du plus invasif au moins invasif.
    `suit_perm::permute_bid_action`, `bid/bid_net.rs` (`NUM_ACTIONS = 43`), `agent/bid.rs`
    (`0..43`), `agent/bid_rollout.rs` (`(1<<43)-1`), `joint_env.rs`, les tokens playgen,
    `colver-wasm` et `Env.action_name`. Ajouter TA/SA/générale invalide tous les modèles d'enchères
-   et de playgen, et dépasse 64 bits (§1.6).
+   et de playgen, et dépasse 64 bits (§1.6). Le schéma v2 (ACT-01) donne aux nouvelles actions
+   des indices de 43 à 68, sans déplacer les anciens. Ces fichiers restent en v1 tant qu'aucun
+   modèle n'est entraîné sur le v2.
 4. **Canonicalisation « atout en position 0 »** (DMC 411, playgen v1, ordre canonique des
    enchères) et one-hot d'atout à 4 (DMC 415, belief) : sans signification en TA/SA.
 5. **Logique de jeu dupliquée hors du moteur**, qui encode « ne pisse pas » ou la montée :

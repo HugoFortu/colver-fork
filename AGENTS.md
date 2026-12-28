@@ -58,7 +58,7 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | But | Commande | Remarques |
 |---|---|---|
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
-| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 438 passés, 57 ignorés (dont un doctest et 4 groupes de fixtures maison : ANN-04, GEN-02, CON-01, CLA-02), corpus compris |
+| Tests du moteur | `cargo test -p colver-core` | ~4 min, corpus compris ; baseline dans `docs/journal-technique.md` |
 | Recherche sous tes règles | `cargo test -p colver-core --test house_search` | ~3 s ; 10 000 donnes `house_coinche` sans coup illégal (joueurs de règles, solveur, IS-DD), mondes compatibles avec la sous-coupe obligatoire |
 | Arène appariée | `cargo run -p colver-core --bin arena --release -- paired house_coinche_p0 house_coinche_fallback --profile house_coinche --deals 1000` | ~2 min sur 12 fils ; mesure, pas un test : à consigner dans `docs/measurements/index.jsonl` |
 | Fixtures de score | `cargo test -p colver-core --test score_fixtures` | < 1 s ; S01–S25 lues dans `house-rules.md`, chacune `#[ignore]` jusqu'à son ticket ; `-- --ignored` montre l'écart restant |
@@ -101,6 +101,10 @@ Carte = `couleur × 8 + rang`, rang `0=7 … 7=As`, couleurs `0=♠ 1=♥ 2=♦ 
 - Ce qui reste à valider par le propriétaire.
 
 Petits commits, historique upstream conservé, pas de push.
+
+L'historique des choix techniques et de la baseline, ticket par ticket, est dans
+[docs/journal-technique.md](docs/journal-technique.md) : le consulter au besoin et le compléter en
+fin de ticket. Ce fichier-ci ne change pas d'un ticket à l'autre.
 
 ## Skills
 

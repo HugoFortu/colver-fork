@@ -5,7 +5,7 @@
 //! ne change ni l'état, ni le générateur, ni l'historique, ni la révision.
 //! Aucune entrée ne peut faire paniquer l'API.
 
-use colver_core::bidding::NUM_BID_ACTIONS;
+use colver_core::bid_schema::legal_bid_mask;
 use colver_core::card::{card_to_bit, NUM_CARDS};
 use colver_core::{match_end, scoring};
 use colver_core::ruleset::Ruleset;
@@ -152,16 +152,18 @@ impl Match {
         if self.current_player() != Some(seat) {
             return Vec::new();
         }
-        let mask = self.state.legal_actions();
-        let (limit, as_action): (usize, fn(u8) -> LegacyAction) = match self.state.phase {
-            CorePhase::Bidding => (NUM_BID_ACTIONS, LegacyAction::Bid),
-            CorePhase::Playing => (NUM_CARDS, LegacyAction::Card),
-            CorePhase::Done => return Vec::new(),
-        };
-        (0..limit as u8)
-            .filter(|&i| mask & (1u64 << i) != 0)
-            .filter_map(|i| Action::from_legacy(as_action(i)))
-            .collect()
+        match self.state.phase {
+            // Masque élargi (schéma v2, ACT-01) : profil et moteur compris.
+            CorePhase::Bidding => legal_bid_mask(&self.state).indices().filter_map(Action::from_bid_index_v2).collect(),
+            CorePhase::Playing => {
+                let mask = self.state.legal_actions();
+                (0..NUM_CARDS as u8)
+                    .filter(|&i| mask & (1u64 << i) != 0)
+                    .filter_map(|i| Action::from_legacy(LegacyAction::Card(i)))
+                    .collect()
+            }
+            CorePhase::Done => Vec::new(),
+        }
     }
 
     /// Vue filtrée du siège : sa main et l'information publique, rien d'autre.
@@ -220,6 +222,14 @@ impl Match {
         }
         if self.current_player() != Some(seat) {
             return Err(ErrorCode::NotYourTurn.into());
+        }
+        if in_bidding {
+            // Une enchère se valide sur le masque élargi : une forme que le profil ou le
+            // moteur ne permet pas (TA, SA, générale aujourd'hui) est refusée ici.
+            match action.to_bid_index_v2() {
+                Some(i) if legal_bid_mask(&self.state).contains(i) => {}
+                _ => return Err(ErrorCode::InvalidAction.into()),
+            }
         }
         let index = match action.to_legacy() {
             Some(LegacyAction::Bid(i)) | Some(LegacyAction::Card(i)) => i,
