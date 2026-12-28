@@ -1,6 +1,7 @@
 pub mod card;
 pub mod state;
 pub mod bidding;
+pub mod bid_schema;
 pub mod trick;
 pub mod play;
 pub mod scoring;

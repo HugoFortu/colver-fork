@@ -8,6 +8,7 @@ description: Procédure pour toute modification touchant les encodages d'actions
 ## Ce qui existe
 
 - Enchères : 43 actions (`engine/bidding.rs`) — passe, 36 enchères couleur, 4 capots, coinche, surcoinche.
+- Enchères, schéma v2 (`engine/bid_schema.rs`, ACT-01) : 69 actions, masque `BidMask` (`u128`) ; indices 0–42 identiques au v1, puis TA/SA, capots TA/SA, générales. Aucun modèle ne l'utilise encore.
 - Jeu : 32 actions (indice de carte).
 - Observations de plusieurs versions : enchères 108/110/113/117, DMC 411/415, croyances 304/330/380,
   playgen (vocabulaire de tokens). Certaines versions sont **détectées par la taille du fichier de

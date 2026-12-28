@@ -29,8 +29,11 @@
 //! conversion [`legacy`], jamais deviné.
 //!
 //! Les indices internes du moteur (32 cartes, 43 actions d'enchères) ne font pas
-//! partie du schéma : la seule table de conversion est le module [`legacy`].
+//! partie du schéma : la seule table de conversion est le module [`legacy`]. Les
+//! indices du schéma d'actions v2 (69 enchères, ACT-01) se convertissent par
+//! `Action::to_bid_index_v2` et `Action::from_bid_index_v2`.
 
+mod bid_index;
 #[cfg(feature = "bots")]
 mod bots;
 mod error;

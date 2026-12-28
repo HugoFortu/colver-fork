@@ -127,5 +127,52 @@ donc traiter une valeur inconnue sans planter (l'ignorer, ou se resynchroniser).
 supprimer une valeur, ou changer la forme d'un type existant, incrémente la version et ajoute un
 dossier `v2/`.
 
-Les indices internes du moteur (cartes 0–31, 43 actions d'enchères) ne font pas partie du
-schéma. Leur seule table de conversion est `src/legacy.rs`.
+Les indices internes du moteur (cartes 0–31, actions d'enchères) ne font pas partie du
+schéma JSON. Leurs seules tables de conversion sont `src/legacy.rs` (schéma d'actions v1) et
+`src/bid_index.rs` (schéma d'actions v2).
+
+## Indices d'enchères du moteur (schéma d'actions v2, ACT-01)
+
+Ce versionnage est **distinct** de `schema_version` : il numérote les actions d'enchères pour le
+moteur, les bots et les modèles (`colver_core::bid_schema`). Il n'apparaît pas dans le JSON.
+
+- **v1** (`BID_ACTION_SCHEMA_V1`, 43 actions, masque `u64`) : l'espace historique de Colver
+  (`engine/bidding.rs`). Tous les modèles publiés l'utilisent.
+- **v2** (`BID_ACTION_SCHEMA_V2`, 69 actions, masque `BidMask`, un `u128`) : l'espace commun à toutes
+  les variantes de coinche et de contrée. Les 43 indices v1 y gardent leur indice et leur sens.
+  Les nouvelles formes s'ajoutent à la suite.
+
+| Indices | Action | Exemple JSON |
+|---|---|---|
+| 0 | passe | `{"type":"pass"}` |
+| 1–36 | points 80–160 à une couleur : `1 + 4 × montant + couleur` (montant 0 = 80 … 8 = 160 ; couleur 0 = ♠, 1 = ♥, 2 = ♦, 3 = ♣) | 100 ♥ → 10 |
+| 37–40 | capot à une couleur (♠ ♥ ♦ ♣) | capot ♠ → 37 |
+| 41 | coinche (ou contre) | |
+| 42 | surcoinche (ou surcontre) | |
+| 43–51 | points 80–160 à tout-atout | TA 80 → 43 |
+| 52–60 | points 80–160 à sans-atout | SA 160 → 60 |
+| 61, 62 | capot à tout-atout, à sans-atout | |
+| 63–66 | générale à une couleur (♠ ♥ ♦ ♣) | |
+| 67, 68 | générale à tout-atout, à sans-atout | |
+
+Le masque légal d'une position (`legal_bid_mask`) est l'intersection de trois masques :
+
+1. **l'état** : il faut une enchère strictement supérieure, et seul un adversaire peut coincher ;
+2. **le profil** (`BidMask::for_rules`) : il contient toujours les 43 actions v1, plus les 20
+   points et capots TA/SA si l'option tout-atout/sans-atout est active, plus 4 générales (ou 6
+   avec TA/SA) si l'option générale est active ;
+3. **le moteur** (`ENGINE_SUPPORTED`) : les formes qu'il sait jouer. Aujourd'hui, seules les 43
+   actions v1. TRU-01 ajoutera TA/SA et GEN-01 la générale.
+
+Sous `upstream_legacy`, comme sous tous les profils actuels, les 43 bits bas du masque v2 valent
+exactement l'ancien masque `bidding::legal_bids`, et aucun autre bit n'est levé. La belote
+classique n'a pas d'enchères : son masque est vide, et sa prise aura son propre espace (CLA-01).
+Les annonces (suites, carrés) ne sont pas des enchères.
+
+`colver-session` convertit dans les deux sens : `Action::to_bid_index_v2` et
+`Action::from_bid_index_v2` pour v2, et `src/legacy.rs` pour v1. `Match::legal_actions` et
+`apply_action` passent par le masque v2.
+
+**Coût** (`cargo run -p colver-core --bin bench --release`, Apple Silicon, 28 décembre 2026,
+100 000 positions d'enchères aléatoires × 20) : 3,7 ns par appel pour `legal_bids`, 3,8 ns pour
+`legal_bid_mask`.
