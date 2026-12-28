@@ -4,6 +4,9 @@ use crate::state::*;
 /// Determine the winner of a completed trick.
 /// Returns the seat index (0-3) of the winning player.
 pub fn trick_winner(trick: &[Card; 4], lead: u8, contract: &Contract) -> u8 {
+    if contract.trump >= TRUMP_ALL {
+        return lead_suit_winner(trick, lead, contract.trump == TRUMP_ALL);
+    }
     let trump_suit = contract.trump_suit();
     let lead_card = trick[lead as usize];
     let lead_suit = card_suit(lead_card);
@@ -43,6 +46,26 @@ pub fn trick_winner(trick: &[Card; 4], lead: u8, contract: &Contract) -> u8 {
 
     // Trump beats plain; highest trump wins; else highest in lead suit wins
     best_trump_seat.unwrap_or(best_lead_seat)
+}
+
+/// Tout-atout ou sans-atout : seule la couleur demandée peut gagner (house-rules §2).
+/// Ordre de l'atout en tout-atout (V > 9 > A > 10 > R > D > 8 > 7), ordre ordinaire en
+/// sans-atout (A > 10 > R > D > V > 9 > 8 > 7, celui des indices de rang).
+fn lead_suit_winner(trick: &[Card; 4], lead: u8, all_trump: bool) -> u8 {
+    let strength = |card: Card| {
+        let rank = card_rank(card);
+        if all_trump { TRUMP_STRENGTH[rank as usize] } else { rank }
+    };
+    let lead_suit = card_suit_u8(trick[lead as usize]);
+    let mut best = lead;
+    for i in 1..4u8 {
+        let seat = (lead + i) % 4;
+        let card = trick[seat as usize];
+        if card_suit_u8(card) == lead_suit && strength(card) > strength(trick[best as usize]) {
+            best = seat;
+        }
+    }
+    best
 }
 
 /// Sum points of the 4 cards in a trick.
@@ -178,5 +201,95 @@ mod tests {
         // Trump order: J>9>A>10>K>Q>8>7
         // 9H (strength 6) > AH (strength 5) > 8H (strength 1) > 7H (strength 0)
         assert_eq!(trick_winner(&trick, 2, &contract), 0); // 9H (P0) wins
+    }
+
+    // ── TRU-01 : tout-atout et sans-atout ──
+
+    fn mode(trump: u8) -> Contract {
+        Contract { trump, value: 8, team: 0, coinche: 0 }
+    }
+
+    fn c(suit: Suit, rank: Rank) -> Card {
+        make_card(suit, rank as u8)
+    }
+
+    /// T02 : ordre V > 9 > A > 10 en tout-atout, A > 10 > R > D > V en sans-atout ; une
+    /// carte hors de la couleur demandée ne gagne jamais.
+    #[test]
+    fn all_trump_and_no_trump_winners() {
+        use Rank::*;
+        use Suit::*;
+        let ta = mode(TRUMP_ALL);
+        let sa = mode(TRUMP_NONE);
+        // Nord entame le 7 ♠ ; 9 ♠, V ♠, A ♠.
+        let trick = [c(Spades, Seven), c(Spades, Nine), c(Spades, Jack), c(Spades, Ace)];
+        assert_eq!(trick_winner(&trick, 0, &ta), 2, "V > 9 > A en TA");
+        assert_eq!(trick_winner(&trick, 0, &sa), 3, "A > V > 9 en SA");
+        // Le valet de cœur, hors couleur, ne gagne pas en TA ; l'as de cœur pas en SA.
+        let trick = [c(Spades, Eight), c(Hearts, Jack), c(Spades, Seven), c(Spades, Queen)];
+        assert_eq!(trick_winner(&trick, 0, &ta), 3, "D ♠ > 8 ♠ > 7 ♠, V ♥ défaussé");
+        let trick = [c(Spades, King), c(Hearts, Ace), c(Spades, Ten), c(Diamonds, Ace)];
+        assert_eq!(trick_winner(&trick, 0, &sa), 2, "10 ♠ > R ♠, as hors couleur défaussés");
+        // L'entame gagne quand personne ne fournit.
+        let trick = [c(Clubs, Seven), c(Hearts, Jack), c(Spades, Ace), c(Diamonds, Nine)];
+        assert_eq!(trick_winner(&trick, 0, &ta), 0);
+        assert_eq!(trick_winner(&trick, 0, &sa), 0);
+        // 10 > R dans les deux modes ; D > V en SA, V > D en TA.
+        let trick = [c(Hearts, King), c(Hearts, Ten), c(Hearts, Queen), c(Hearts, Eight)];
+        assert_eq!(trick_winner(&trick, 0, &ta), 1);
+        assert_eq!(trick_winner(&trick, 0, &sa), 1);
+        let trick = [c(Diamonds, Jack), c(Diamonds, Queen), c(Diamonds, Seven), c(Diamonds, Eight)];
+        assert_eq!(trick_winner(&trick, 0, &ta), 0);
+        assert_eq!(trick_winner(&trick, 0, &sa), 1);
+        // Points : V, 9, A, 10 de pique = 14 + 9 + 6 + 5 en TA, 2 + 0 + 19 + 10 en SA.
+        let trick = [c(Spades, Jack), c(Spades, Nine), c(Spades, Ace), c(Spades, Ten)];
+        assert_eq!(trick_points(&trick, &ta), 34);
+        assert_eq!(trick_points(&trick, &sa), 31);
+    }
+
+    /// 10 000 donnes par mode, jouées pli par pli (fournir si possible, sinon n'importe
+    /// quelle carte) : 152 points de cartes + 10 de der = 162, et en TA/SA le pli va
+    /// toujours à la plus forte carte de la couleur demandée.
+    #[test]
+    fn random_deals_total_162_in_every_mode() {
+        let mut seed = 0x7A5Au64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        for trump in 0..6u8 {
+            let contract = mode(trump);
+            for _ in 0..10_000 {
+                let mut deck: Vec<u8> = (0..32).collect();
+                for k in (1..32).rev() {
+                    deck.swap(k, next() % (k + 1));
+                }
+                let mut hands: [CardSet; 4] =
+                    core::array::from_fn(|p| deck[p * 8..p * 8 + 8].iter().fold(0, |a, &c| a | 1 << c));
+                let (mut lead, mut total) = (next() % 4, 0u16);
+                for _ in 0..8 {
+                    let mut trick = [EMPTY; 4];
+                    for k in 0..4 {
+                        let seat = (lead + k) % 4;
+                        let follow = if k == 0 { 0 } else { hands[seat] & SUIT_MASK[card_suit_u8(trick[lead]) as usize] };
+                        let pool = if follow != 0 { follow } else { hands[seat] };
+                        let card = (0..32u8).filter(|&c| pool >> c & 1 == 1).nth(next() % pool.count_ones() as usize).unwrap();
+                        hands[seat] &= !(1 << card);
+                        trick[seat] = card;
+                    }
+                    let winner = trick_winner(&trick, lead as u8, &contract) as usize;
+                    if trump >= 4 {
+                        let suit = card_suit_u8(trick[lead]);
+                        assert_eq!(card_suit_u8(trick[winner]), suit);
+                        let strength = |c: Card| if trump == TRUMP_ALL { TRUMP_STRENGTH[card_rank(c) as usize] } else { card_rank(c) };
+                        let best = (0..4).filter(|&s| card_suit_u8(trick[s]) == suit).max_by_key(|&s| strength(trick[s])).unwrap();
+                        assert_eq!(winner, best);
+                    }
+                    total += u16::from(trick_points(&trick, &contract));
+                    lead = winner;
+                }
+                assert_eq!(total + 10, 162, "mode {trump}");
+            }
+        }
     }
 }

@@ -63,7 +63,7 @@ relatives à `colver-core/src/`.
 | Donneur initial aléatoire, rotation y compris donne annulée | `game_loop::play_match` : `dealer = (dealer+1)%4` à chaque donne, annulées comprises ; donneur initial fourni par l'appelant | Conforme (le tirage initial revient à la session) |
 | Distribution 3 + 2 + 3 | mélange uniforme puis 8 cartes consécutives | Conforme en distribution (équivalent statistiquement). Seul l'affichage/animation est concerné. |
 | Valeurs et forces atout couleur et hors atout | `TRUMP_POINTS`, `PLAIN_POINTS`, `TRUMP_STRENGTH` (`engine/card.rs`) | Conforme |
-| TA (6/5/3/1/14/9/0/0) et SA (19/10/4/3/2/0/0/0), 152 + 10 | `enum ContractType { Color(Suit) }` à une seule variante ; `trump_suit()` fait `debug_assert!(trump < 4)` | Absent |
+| TA (6/5/3/1/14/9/0/0) et SA (19/10/4/3/2/0/0/0), 152 + 10 | `enum ContractType { Color(Suit) }` à une seule variante ; `trump_suit()` fait `debug_assert!(trump < 4)` | **TRU-01** : `ContractType::{AllTrump, NoTrump}`, contrat codé `trump` = 4 (TA) ou 5 (SA), valeurs et gagnant du pli par mode. Restent la légalité (TRU-02), les belotes (TRU-03), les enchères (TRU-04) et la recherche (TRU-05), qui supposent encore `trump < 4` |
 
 ### 2.2 Enchères (BID-01 à BID-11)
 

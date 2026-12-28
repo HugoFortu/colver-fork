@@ -14,7 +14,8 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct Contract {
-    /// 0-3 = suit (Spades/Hearts/Diamonds/Clubs)
+    /// 0-3 = suit (Spades/Hearts/Diamonds/Clubs), [`TRUMP_ALL`] = tout-atout,
+    /// [`TRUMP_NONE`] = sans-atout (tes règles, TRU-01)
     pub trump: u8,
     /// Encoded value: 0-8 → 80..160 (step 10), 25 = capot (250 points), 50 = générale
     /// (500 points, tes règles seulement : `bidding::GENERALE_VALUE`)
@@ -38,11 +39,22 @@ impl Default for Contract {
     }
 }
 
+/// `Contract::trump` d'un contrat tout-atout.
+pub const TRUMP_ALL: u8 = 4;
+/// `Contract::trump` d'un contrat sans-atout.
+pub const TRUMP_NONE: u8 = 5;
+
 impl Contract {
     #[inline]
     pub fn contract_type(&self) -> ContractType {
-        debug_assert!(self.trump < 4);
-        ContractType::Color(Suit::from_u8(self.trump))
+        match self.trump {
+            TRUMP_ALL => ContractType::AllTrump,
+            TRUMP_NONE => ContractType::NoTrump,
+            t => {
+                debug_assert!(t < 4);
+                ContractType::Color(Suit::from_u8(t))
+            }
+        }
     }
 
     /// The actual point value of the contract (80-160 or 250 for capot).
