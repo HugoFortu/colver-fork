@@ -124,6 +124,12 @@ pub struct GameState {
     /// Completed tricks stored by seat index (like current_trick).
     /// trick_history[i] contains the cards for the (i+1)-th completed trick.
     pub trick_history: [[Card; 4]; 8],
+
+    // ---- Trick winners: 2 bytes (RUL-04) ----
+    /// Gagnant de chaque pli terminé : 2 bits par pli, le pli `i` aux bits `2i` et
+    /// `2i + 1`, valeur = siège. Seuls les `tricks_won[0] + tricks_won[1]` premiers
+    /// plis sont significatifs (voir [`GameState::trick_winner_at`]).
+    pub trick_winners: u16,
 }
 
 // Ensure we're small enough for fast copies.
@@ -156,6 +162,7 @@ impl GameState {
             belote: [0; 2],
             belote_player: [0; 2],
             trick_history: [[EMPTY; 4]; 8],
+            trick_winners: 0,
         }
     }
 
@@ -209,6 +216,7 @@ impl GameState {
             belote: [0; 2],
             belote_player: [0; 2],
             trick_history: [[EMPTY; 4]; 8],
+            trick_winners: 0,
         }
     }
 
@@ -227,6 +235,24 @@ impl GameState {
     #[inline(always)]
     pub fn partner(player: u8) -> u8 {
         player ^ 2
+    }
+
+    /// Gagnant du pli `i` (0 à 7), ou `None` s'il n'est pas encore terminé.
+    #[inline]
+    pub fn trick_winner_at(&self, i: usize) -> Option<u8> {
+        let played = (self.tricks_won[0] + self.tricks_won[1]) as usize;
+        (i < played.min(8)).then(|| ((self.trick_winners >> (2 * i)) & 3) as u8)
+    }
+
+    /// Nombre de plis terminés gagnés par chaque joueur.
+    pub fn tricks_by_player(&self) -> [u8; 4] {
+        let mut counts = [0u8; 4];
+        for i in 0..8 {
+            if let Some(seat) = self.trick_winner_at(i) {
+                counts[seat as usize] += 1;
+            }
+        }
+        counts
     }
 }
 
@@ -275,11 +301,16 @@ mod tests {
     /// L'identifiant de règles occupe l'ancien octet de remplissage (décalage 38),
     /// à 0 pour `upstream_legacy` : les octets bruts de `colver-py`
     /// (`get_state_bytes`/`set_state_bytes`) gardent leur disposition et leur valeur.
+    ///
+    /// RUL-04 ajoute les gagnants de plis **à la fin** (décalage 84) : la taille passe
+    /// de 84 à 88 octets (alignement sur 4), aucun champ existant ne bouge.
     #[test]
     fn test_ruleset_id_takes_the_old_padding_byte() {
-        assert_eq!(core::mem::size_of::<GameState>(), 84);
+        assert_eq!(core::mem::size_of::<GameState>(), 88);
         assert_eq!(core::mem::offset_of!(GameState, ruleset), 38);
         assert_eq!(core::mem::offset_of!(GameState, played_cards), 40);
+        assert_eq!(core::mem::offset_of!(GameState, trick_history), 52);
+        assert_eq!(core::mem::offset_of!(GameState, trick_winners), 84);
         let hands = [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000];
         for state in [GameState::new(2, hands), GameState::setup_dd(1, hands, 3)] {
             assert_eq!(state.ruleset, RulesetId::UPSTREAM_LEGACY);

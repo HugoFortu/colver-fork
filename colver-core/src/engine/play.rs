@@ -252,6 +252,7 @@ fn resolve_trick(state: &mut GameState) {
 
     let winner = trick_winner(&state.current_trick, state.trick_lead, &state.contract);
     let team = GameState::player_team(winner) as usize;
+    state.trick_winners |= u16::from(winner) << (2 * trick_idx);
 
     let pts = crate::trick::trick_points(&state.current_trick, &state.contract);
     state.points[team] += pts;
@@ -473,6 +474,98 @@ mod tests {
 
     fn cards(list: &[Card]) -> CardSet {
         list.iter().fold(0, |acc, &c| acc | card_to_bit(c))
+    }
+
+    /// Joue la donne jusqu'au bout, chaque joueur posant sa plus petite carte légale.
+    fn play_out(mut state: GameState) -> GameState {
+        while state.phase == Phase::Playing {
+            let card = legal_plays(&state).trailing_zeros() as Card;
+            apply_play(&mut state, card);
+        }
+        state
+    }
+
+    /// Nord entame, atout pique.
+    fn north_leads(hands: [CardSet; 4]) -> GameState {
+        let mut state = make_playing_state(0, hands);
+        state.trick_lead = 0;
+        state.current_player = 0;
+        state
+    }
+
+    /// T06 (RUL-04) : huit plis répartis dans un camp, c'est un capot d'équipe et pas
+    /// une générale ; huit plis d'un seul joueur, c'est une générale.
+    #[test]
+    fn trick_winners_tell_a_team_capot_from_a_generale() {
+        use crate::scoring::{DealOutcome, Sweep};
+        // Cartes : couleur × 8 + rang (7, 8, 9, V, D, R, 10, A).
+        let (spades, hearts, diamonds, clubs) = (0u8, 8u8, 16u8, 24u8);
+        let suit = |s: u8| cards(&(s..s + 8).collect::<Vec<_>>());
+
+        // Nord : V 9 10 A d'atout et les petits cœurs ; Sud : les petits atouts et les
+        // gros cœurs. Nord gagne les quatre plis d'atout, puis Sud les quatre cœurs.
+        let north = cards(&[spades + 2, spades + 3, spades + 6, spades + 7, hearts, hearts + 1, hearts + 2, hearts + 3]);
+        let south = cards(&[spades, spades + 1, spades + 4, spades + 5, hearts + 4, hearts + 5, hearts + 6, hearts + 7]);
+        let state = play_out(north_leads([north, suit(diamonds), south, suit(clubs)]));
+        assert_eq!(state.tricks_won, [8, 0]);
+        let winners: Vec<_> = (0..8).map(|i| state.trick_winner_at(i)).collect();
+        assert_eq!(winners, [0, 0, 0, 0, 2, 2, 2, 2].map(Some));
+        assert_eq!(state.tricks_by_player(), [4, 0, 4, 0]);
+        assert_eq!(DealOutcome::from_state(&state).sweep, Sweep::Team(0), "capot sans générale");
+
+        // Nord a tous les atouts : il fait les huit plis seul.
+        let state = play_out(north_leads([suit(spades), suit(hearts), suit(diamonds), suit(clubs)]));
+        assert_eq!(state.tricks_by_player(), [8, 0, 0, 0]);
+        assert_eq!(DealOutcome::from_state(&state).sweep, Sweep::Player(0), "générale détectée");
+    }
+
+    /// Les gagnants mémorisés sont ceux que l'on retrouve en rejouant l'historique
+    /// des plis, à chaque pli de donnes aléatoires ; un pli pas encore joué n'en a pas.
+    #[test]
+    fn trick_winners_match_the_trick_history() {
+        let mut seed = 0x7121_C4E5u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        for _ in 0..500 {
+            let mut deck: Vec<Card> = (0..32).collect();
+            for k in (1..32).rev() {
+                deck.swap(k, next() % (k + 1));
+            }
+            let hands = core::array::from_fn(|p| cards(&deck[p * 8..p * 8 + 8]));
+            let mut state = make_playing_state((next() % 4) as u8, hands);
+            while state.phase == Phase::Playing {
+                let legal = legal_plays(&state);
+                let k = next() % legal.count_ones() as usize;
+                let mut m = legal;
+                for _ in 0..k {
+                    m &= m - 1;
+                }
+                apply_play(&mut state, m.trailing_zeros() as Card);
+
+                let played = (state.tricks_won[0] + state.tricks_won[1]) as usize;
+                let mut leader = 1u8; // `make_playing_state` fait entamer Est
+                let mut counts = [0u8; 4];
+                for i in 0..8 {
+                    if i < played {
+                        let w = trick_winner(&state.trick_history[i], leader, &state.contract);
+                        assert_eq!(state.trick_winner_at(i), Some(w), "pli {i}");
+                        counts[w as usize] += 1;
+                        leader = w;
+                    } else {
+                        assert_eq!(state.trick_winner_at(i), None, "pli {i} pas encore joué");
+                    }
+                }
+                assert_eq!(state.tricks_by_player(), counts);
+                assert_eq!([counts[0] + counts[2], counts[1] + counts[3]], state.tricks_won);
+                // La CFN rejoue les plis : elle retrouve les mêmes gagnants.
+                if state.phase == Phase::Playing {
+                    let parsed = GameState::from_cfn(&state.to_cfn()).expect("CFN relue");
+                    assert_eq!(parsed.trick_winners, state.trick_winners, "{}", state.to_cfn());
+                }
+            }
+        }
     }
 
     #[test]

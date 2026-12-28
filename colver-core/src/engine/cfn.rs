@@ -592,6 +592,7 @@ fn replay_tricks(state: &mut GameState, trick_cards: &[Card]) -> Result<(), CfnE
     state.belote = [0; 2];
     state.belote_player = [0; 2];
     state.trick_history = [[EMPTY; 4]; 8];
+    state.trick_winners = 0;
 
     for &card in trick_cards {
         let player = state.current_player as usize;
