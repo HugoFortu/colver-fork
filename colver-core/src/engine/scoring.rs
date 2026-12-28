@@ -177,17 +177,29 @@ impl DealOutcome {
     /// Donne terminée d'un état du moteur.
     ///
     /// Le moteur compte le dix de der à 100 sur un capot (`state.points` à 252) ; la
-    /// prime est retirée des points de plis et portée par `sweep`. Le capot vient de
-    /// `tricks_won`, donc `Sweep::Team` : les plis par joueur arrivent avec RUL-04.
+    /// prime est retirée des points de plis et portée par `sweep`.
+    ///
+    /// Le capot d'équipe vient de `tricks_won`. Il devient une générale
+    /// (`Sweep::Player`) quand les gagnants mémorisés des plis (RUL-04) montrent qu'un
+    /// joueur de ce camp les a tous faits — seulement si l'historique des huit plis est
+    /// rempli : un état fabriqué à la main (`tricks_won` posé sans jouer) reste un
+    /// capot d'équipe.
     pub fn from_state(state: &GameState) -> DealOutcome {
         let taker = state.contract.team as usize;
         let defense = 1 - taker;
-        let sweep = if state.tricks_won[taker] == 8 {
-            Sweep::Team(taker as u8)
+        let team = if state.tricks_won[taker] == 8 {
+            Some(taker as u8)
         } else if state.tricks_won[defense] == 8 {
-            Sweep::Team(defense as u8)
+            Some(defense as u8)
         } else {
-            Sweep::None
+            None
+        };
+        let played = state.trick_history.iter().all(|t| t.iter().all(|&c| c != crate::card::EMPTY));
+        let sole = (0..4u8).find(|&s| state.tricks_by_player()[s as usize] == 8);
+        let sweep = match (team, sole) {
+            (None, _) => Sweep::None,
+            (Some(t), Some(seat)) if played && seat % 2 == t => Sweep::Player(seat),
+            (Some(t), _) => Sweep::Team(t),
         };
         DealOutcome::from_engine_points(
             ScoredContract::from_legacy(&state.contract, state.last_bidder),
@@ -805,6 +817,18 @@ mod tests {
         assert!(!b.made);
         assert_eq!(b.sweep, Sweep::Team(1));
         assert_eq!((b.capot_bonus, b.belote, b.credited), ([0, 0], [0, 20], [0, 282]));
+    }
+
+    /// Un état fabriqué sans jouer (`tricks_won` posé, comme dans `bid_train_env`)
+    /// n'a pas d'historique : son capot reste un capot d'équipe, quoi que disent les
+    /// gagnants de plis restés à zéro (Nord).
+    #[test]
+    fn a_hand_built_state_keeps_a_team_capot() {
+        let state = make_scored_state(0, 10, 1, 0, 252, 0, 8, 0, 0);
+        assert_eq!(state.tricks_by_player(), [8, 0, 0, 0], "gagnants à zéro = Nord");
+        assert_eq!(DealOutcome::from_state(&state).sweep, Sweep::Team(0));
+        let state = make_scored_state(1, 10, 1, 0, 252, 0, 8, 0, 0);
+        assert_eq!(DealOutcome::from_state(&state).sweep, Sweep::Team(1));
     }
 
     #[test]

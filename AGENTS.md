@@ -58,7 +58,7 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 | But | Commande | Remarques |
 |---|---|---|
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
-| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 409 passés, 58 ignorés (dont un doctest et les 5 groupes de fixtures maison), corpus compris |
+| Tests du moteur | `cargo test -p colver-core` | ~4 min ; baseline : 412 passés, 58 ignorés (dont un doctest et les 5 groupes de fixtures maison), corpus compris |
 | Fixtures de score | `cargo test -p colver-core --test score_fixtures` | < 1 s ; S01–S25 lues dans `house-rules.md`, chacune `#[ignore]` jusqu'à son ticket ; `-- --ignored` montre l'écart restant |
 | Test ciblé | `cargo test -p colver-core <filtre>` | à préférer pendant le développement |
 | Tests de la session | `cargo test -p colver-session` | ~20 s ; schéma JSON, conversion, match validé, vues et événements, snapshot et rejeu, bots (feature `bots`, par défaut), fuzzing |

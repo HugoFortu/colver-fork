@@ -44,7 +44,9 @@ relatives à `colver-core/src/`.
    `GameState` : il faut un identifiant de profil compact (1–2 octets) pointant vers une table
    statique, ou un contexte passé à côté de l'état. **Fait par RUL-01** : `RulesetId` (un octet)
    occupe l'ancien octet de remplissage (décalage 38), qui valait 0 ; `upstream_legacy` vaut 0, donc
-   la taille (84 octets) et les octets bruts de l'état historique sont inchangés.
+   la taille (84 octets) et les octets bruts de l'état historique sont inchangés. **RUL-04** ajoute
+   les gagnants des plis (`trick_winners`, 2 bits × 8 plis) à la fin de l'état : 88 octets, aucun
+   champ existant déplacé ; il reste 8 octets de marge.
 
 ## 2. Écarts de règles, profil par profil
 
