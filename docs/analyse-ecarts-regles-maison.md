@@ -82,8 +82,8 @@ relatives à `colver-core/src/`.
 | Règle maison | Colver (`engine/play.rs`, `legal_plays_color`) | Statut |
 |---|---|---|
 | Fournir ; à l'atout demandé, monter même sur le partenaire | identique | Conforme |
-| Couleur demandée absente, adversaire maître : couper, surcouper, sinon **sous-couper obligatoirement** | « ne pisse pas » : si on ne peut pas surcouper, défausse permise à la place de la sous-coupe | **Écart** (ensemble légal plus petit chez toi) |
-| Couleur absente, partenaire maître : défausse libre ; **si on coupe, monter si possible** | n'importe quelle carte, y compris un atout inférieur alors qu'on pourrait monter | **Écart** (ensemble légal plus petit chez toi) |
+| Couleur demandée absente, adversaire maître : couper, surcouper, sinon **sous-couper obligatoirement** | « ne pisse pas » : si on ne peut pas surcouper, défausse permise à la place de la sous-coupe | **Écart** (ensemble légal plus petit chez toi) ; **fait par PLY-01** sous `LegalityPolicy::House` |
+| Couleur absente, partenaire maître : défausse libre ; **si on coupe, monter si possible** | n'importe quelle carte, y compris un atout inférieur alors qu'on pourrait monter | **Écart** (ensemble légal plus petit chez toi) ; **fait par PLY-01** sous `LegalityPolicy::House` |
 | Entame libre | identique | Conforme |
 | TA : fournir et monter dans la couleur demandée, partenaire compris | absent | Absent |
 | SA : fournir sans obligation de monter | absent | Absent |

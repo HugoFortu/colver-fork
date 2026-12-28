@@ -1,5 +1,6 @@
 use crate::card::*;
 use crate::state::*;
+use crate::ruleset::LegalityPolicy;
 use crate::trick::trick_winner;
 
 /// Compute legal card plays as a CardSet bitmask.
@@ -14,6 +15,11 @@ use crate::trick::trick_winner;
 /// 3. When playing trump (following or cutting): must overtrump highest trump on table if possible
 ///
 /// 2a used to carve out an exception forcing the overtrump; removed 2026-08-01, see `docs/RULES.md`.
+///
+/// Ces règles sont celles d'`upstream_legacy`. Sous tes règles (`LegalityPolicy::House`,
+/// `house-rules.md` §4, ticket PLY-01), deux branches changent : 2c devient une
+/// **sous-coupe obligatoire**, et en 2a celui qui choisit de couper doit **monter** sur le
+/// plus haut atout du pli s'il le peut.
 pub fn legal_plays(state: &GameState) -> CardSet {
     let hand = state.hands[state.current_player as usize];
     debug_assert!(hand != 0, "Player has no cards");
@@ -67,6 +73,23 @@ fn legal_plays_color(
         let in_trump = cards_in_suit(hand, trump_suit);
 
         if partner_is_master(state) {
+            if legality(state) == LegalityPolicy::House {
+                // PLAY-03 (tes règles) : défausse libre, mais qui coupe doit monter sur
+                // le plus haut atout du pli s'il le peut ; sinon un atout inférieur reste
+                // permis.
+                if in_trump == 0 {
+                    return hand;
+                }
+                let non_trump = hand & !SUIT_MASK[trump_suit as usize];
+                let trumps = match best_trump_rank_on_trick(state, trump_suit) {
+                    Some(br) => match overtrump_in_suit(in_trump, trump_suit, br) {
+                        0 => in_trump,
+                        higher => higher,
+                    },
+                    None => in_trump,
+                };
+                return non_trump | trumps;
+            }
             // Partner holds the trick: no obligation at all, play anything — including a
             // trump *lower* than theirs when they cut and trump is all we have left.
             // FFB contrée §2.3: « il n'est pas obligatoire de couper. On peut se défausser
@@ -90,6 +113,10 @@ fn legal_plays_color(
                 if higher != 0 {
                     return higher;
                 }
+                // PLAY-02 (tes règles) : sous-coupe obligatoire.
+                if legality(state) == LegalityPolicy::House {
+                    return in_trump;
+                }
                 // "Ne pisse pas": can't overtrump opponent's trump
                 // → can discard (non-trump) instead of undertrumping
                 let non_trump = hand & !SUIT_MASK[trump_suit as usize];
@@ -106,6 +133,17 @@ fn legal_plays_color(
             hand
         }
     }
+}
+
+/// Politique de légalité des règles de la donne. Lue seulement dans les deux
+/// branches où tes règles diffèrent d'`upstream_legacy` (couleur demandée absente).
+#[inline]
+fn legality(state: &GameState) -> LegalityPolicy {
+    state
+        .ruleset
+        .rules()
+        .unwrap_or_else(|| panic!("règles de la donne inconnues (id {})", state.ruleset.as_u8()))
+        .legality
 }
 
 /// Find the highest trump strength rank currently on the trick for a given suit.
@@ -474,6 +512,208 @@ mod tests {
 
     fn cards(list: &[Card]) -> CardSet {
         list.iter().fold(0, |acc, &c| acc | card_to_bit(c))
+    }
+
+    // ── PLY-01 : légalité sous tes règles (atout couleur) ──
+
+    /// Identifiant des règles `house_coinche` (options par défaut), profil pas encore
+    /// accepté par `Ruleset::new`.
+    fn house_coinche() -> crate::ruleset::RulesetId {
+        use crate::ruleset::{Options, Profile, Ruleset};
+        let r = Ruleset::check(Profile::HouseCoinche, Options::defaults(Profile::HouseCoinche)).unwrap();
+        assert_eq!(r.rules().legality, crate::ruleset::LegalityPolicy::House);
+        r.id()
+    }
+
+    /// Sud (2) doit jouer, après les cartes `trick` posées dans l'ordre depuis
+    /// l'entame : trois cartes = Ouest, Nord (partenaire), Est ; une carte = Est.
+    /// Atout pique.
+    fn south_to_play(trick: &[Card], hand: &[Card]) -> GameState {
+        let mut state = make_playing_state(0, [0, 0, cards(hand), 0]);
+        let lead = ((6 - trick.len()) % 4) as u8;
+        state.trick_lead = lead;
+        for (i, &c) in trick.iter().enumerate() {
+            state.current_trick[((lead as usize) + i) % 4] = c;
+        }
+        state.trick_count = trick.len() as u8;
+        state.current_player = 2;
+        state
+    }
+
+    /// Un cas de l'arbre de décision PLAY (§4) : le masque exact attendu sous
+    /// `upstream_legacy` et sous tes règles.
+    struct PlayCase {
+        name: &'static str,
+        trick: &'static [Card],
+        hand: &'static [Card],
+        legacy: &'static [Card],
+        house: &'static [Card],
+    }
+
+    // Atout pique : 7♠ 0, 8♠ 1, 9♠ 2, V♠ 3, D♠ 4, R♠ 5, 10♠ 6, A♠ 7.
+    // Cœur 8–15, carreau 16–23, trèfle 24–31 (7, 8, 9, V, D, R, 10, A).
+    const PLAY_CASES: &[PlayCase] = &[
+        PlayCase {
+            name: "PLAY-01 atout demandé : monter si possible, partenaire compris",
+            trick: &[1, 6, 0],     // Ouest 8♠, Nord 10♠ (partenaire maître), Est 7♠
+            hand: &[3, 4, 12, 20], // V♠ D♠ D♥ D♦
+            legacy: &[3],
+            house: &[3],
+        },
+        PlayCase {
+            name: "PLAY-01 atout demandé sans pouvoir monter : n'importe quel atout",
+            trick: &[3],
+            hand: &[0, 5, 12],
+            legacy: &[0, 5],
+            house: &[0, 5],
+        },
+        PlayCase {
+            name: "PLAY-01 atout demandé, pas d'atout : défausse libre",
+            trick: &[3],
+            hand: &[12, 20, 28],
+            legacy: &[12, 20, 28],
+            house: &[12, 20, 28],
+        },
+        PlayCase {
+            name: "PLAY-01 couleur demandée : fournir librement, sans obligation de monter",
+            trick: &[15, 8, 9], // A♥ 7♥ 8♥
+            hand: &[10, 13, 3, 20],
+            legacy: &[10, 13],
+            house: &[10, 13],
+        },
+        PlayCase {
+            name: "PLAY-02 adversaire maître sans atout au pli : couper avec n'importe quel atout",
+            trick: &[15, 8, 9], // Ouest A♥ maître
+            hand: &[0, 5, 20, 28],
+            legacy: &[0, 5],
+            house: &[0, 5],
+        },
+        PlayCase {
+            name: "PLAY-02 adversaire maître à l'atout : surcouper si possible",
+            trick: &[8, 9, 5], // Est coupe du R♠
+            hand: &[0, 6, 3, 20],
+            legacy: &[6, 3],
+            house: &[6, 3],
+        },
+        PlayCase {
+            name: "PLAY-02 adversaire maître, surcoupe impossible : sous-couper obligatoirement",
+            trick: &[8, 9, 3], // Est coupe du V♠
+            hand: &[0, 5, 20, 28],
+            legacy: &[0, 5, 20, 28], // « ne pisse pas » : défausse permise
+            house: &[0, 5],
+        },
+        PlayCase {
+            name: "PLAY-02 adversaire maître, que des atouts inférieurs : sous-couper",
+            trick: &[8, 9, 3],
+            hand: &[0, 5],
+            legacy: &[0, 5],
+            house: &[0, 5],
+        },
+        PlayCase {
+            name: "PLAY-02 adversaire maître, pas d'atout : défausse libre",
+            trick: &[8, 9, 3],
+            hand: &[16, 20, 28],
+            legacy: &[16, 20, 28],
+            house: &[16, 20, 28],
+        },
+        PlayCase {
+            name: "PLAY-03 partenaire maître sans atout au pli : défausse ou n'importe quel atout",
+            trick: &[8, 15, 9], // Nord A♥ maître
+            hand: &[0, 5, 20, 28],
+            legacy: &[0, 5, 20, 28],
+            house: &[0, 5, 20, 28],
+        },
+        PlayCase {
+            name: "PLAY-03 partenaire maître à l'atout : défausse, ou couper en montant",
+            trick: &[8, 4, 9], // Nord coupe de la D♠
+            hand: &[0, 5, 3, 20, 28],
+            legacy: &[0, 5, 3, 20, 28],
+            house: &[5, 3, 20, 28], // le 7♠ sous la dame est interdit : on peut monter
+        },
+        PlayCase {
+            name: "PLAY-03 partenaire maître à l'atout, montée impossible : atout inférieur permis",
+            trick: &[8, 3, 9], // Nord coupe du V♠
+            hand: &[0, 5, 20],
+            legacy: &[0, 5, 20],
+            house: &[0, 5, 20],
+        },
+        PlayCase {
+            name: "PLAY-03 partenaire maître à l'atout, que des atouts : monter si possible",
+            trick: &[8, 4, 9],
+            hand: &[0, 5, 6],
+            legacy: &[0, 5, 6],
+            house: &[5, 6],
+        },
+        PlayCase {
+            name: "PLAY-03 partenaire maître, pas d'atout : défausse libre",
+            trick: &[8, 4, 9],
+            hand: &[16, 20, 28],
+            legacy: &[16, 20, 28],
+            house: &[16, 20, 28],
+        },
+    ];
+
+    /// T03 : un cas par branche de l'arbre PLAY, masque exact, dans les deux profils.
+    #[test]
+    fn play_decision_tree_gives_exact_masks_in_both_profiles() {
+        let house = house_coinche();
+        for case in PLAY_CASES {
+            let legacy_state = south_to_play(case.trick, case.hand);
+            assert_eq!(legal_plays(&legacy_state), cards(case.legacy), "upstream_legacy : {}", case.name);
+            let mut house_state = legacy_state;
+            house_state.ruleset = house;
+            assert_eq!(legal_plays(&house_state), cards(case.house), "house_coinche : {}", case.name);
+        }
+        // PLAY-04 : l'entame est libre.
+        let mut lead = make_playing_state(0, [0, cards(&[0, 5, 12, 20]), 0, 0]);
+        assert_eq!(legal_plays(&lead), cards(&[0, 5, 12, 20]));
+        lead.ruleset = house;
+        assert_eq!(legal_plays(&lead), cards(&[0, 5, 12, 20]));
+    }
+
+    /// 10 000 donnes aléatoires sous tes règles : jamais de masque vide, toujours dans
+    /// la main, et toujours inclus dans le masque `upstream_legacy` (tes règles ne font
+    /// que retirer des coups). Conservation des 32 cartes et des 162 points.
+    #[test]
+    fn house_legality_holds_on_random_deals() {
+        let house = house_coinche();
+        let mut seed = 0x9_1A7_0001u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut narrower = 0;
+        for _ in 0..10_000 {
+            let mut deck: Vec<Card> = (0..32).collect();
+            for k in (1..32).rev() {
+                deck.swap(k, next() % (k + 1));
+            }
+            let hands = core::array::from_fn(|p| cards(&deck[p * 8..p * 8 + 8]));
+            let mut state = make_playing_state((next() % 4) as u8, hands);
+            state.ruleset = house;
+            let mut played = 0;
+            while state.phase == Phase::Playing {
+                let hand = state.hands[state.current_player as usize];
+                let legal = legal_plays(&state);
+                let legacy = legal_plays(&GameState { ruleset: Default::default(), ..state });
+                assert_ne!(legal, 0, "masque vide");
+                assert_eq!(legal & !hand, 0, "carte hors de la main");
+                assert_eq!(legal & !legacy, 0, "coup légal chez toi mais pas sous upstream_legacy");
+                narrower += usize::from(legal != legacy);
+                let k = next() % legal.count_ones() as usize;
+                let mut m = legal;
+                for _ in 0..k {
+                    m &= m - 1;
+                }
+                apply_play(&mut state, m.trailing_zeros() as Card);
+                played += 1;
+            }
+            assert_eq!(played, 32);
+            assert_eq!(state.played_cards, u32::MAX);
+            assert_eq!(state.tricks_won[0] + state.tricks_won[1], 8);
+            assert_eq!(state.points[0] as u16 + state.points[1] as u16, if state.tricks_won.contains(&8) { 252 } else { 162 });
+        }
+        assert!(narrower > 1000, "tes règles devraient restreindre souvent : {narrower}");
     }
 
     /// Joue la donne jusqu'au bout, chaque joueur posant sa plus petite carte légale.
