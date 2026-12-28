@@ -75,7 +75,7 @@ relatives à `colver-core/src/`.
 | Quatre passes = donne annulée ; trois passes après contrat = fin | identique | Conforme |
 | Capot 250 en coinche | `value = 25` | Conforme |
 | Capot 260 en contrée | constante 25 | Écart (valeur par profil) ; **BID-01** : codé 25, valeur portée par `BiddingPolicy::capot_value` |
-| Générale > capot, valeur 500 | absente | **GEN-01** : codée 50 dans le contrat (`bidding::GENERALE_VALUE`), annoncée par le schéma v2 (indices 63–66), au-dessus de tout contrat sauf après une coinche ; score en GEN-02 |
+| Générale > capot, valeur 500 | absente | **GEN-01** : codée 50 dans le contrat (`bidding::GENERALE_VALUE`), annoncée par le schéma v2 (indices 63–66), au-dessus de tout contrat sauf après une coinche. **GEN-02** : marquée en coinche selon ARB-07 (S18, S19) |
 | Coinche uniquement par un adversaire du dernier enchérisseur, à son tour | identique | Conforme |
 | Après coinche : seuls le preneur et son partenaire répondent (ARB-01 pour l'ordre) | les quatre joueurs continuent ; il faut trois passes, dont une du partenaire du coincheur, qui ne peut que passer | Résultat équivalent (le contrat se ferme quand les deux membres du camp preneur ont passé), mais un **tour fantôme** en plus. Il change les séquences d'actions (historiques ML, CFN), pas les issues. À trancher avec ARB-01. **BID-01** : sous tes règles, la parole saute le partenaire du coincheur. |
 | Surcoinche termine les enchères | identique | Conforme |
@@ -201,13 +201,16 @@ Classés du plus invasif au moins invasif.
      donne dans les deux profils. `dd_bid` résout sous les règles de la donne et non plus sous
      celles posées par `setup_dd`. Reste : la sortie E-O de `solve` dérive encore `252 - ns`
      quand `ns == 0`, faux si N-S gagne un pli à 0 point (défaut d'`upstream_legacy`, non corrigé
-     pour garder le profil bit-identique). TA/SA et générale restent à faire (TRU-xx, GEN-02).
+     pour garder le profil bit-identique). TA/SA et générale restent à faire (TRU-xx, GEN-03).
 2. **IS-DD (`search/is_dd.rs`)** convertit les points de cartes DD en score par monde via
    `scoring::deal_score_delta_with_belote`, qui applique la politique de score du profil du monde
    (RUL-02). Son exactitude repose sur la **monotonie** du
    score en fonction des points du preneur (doc l. 50-56). Annonces et belote se replient en
    constantes, ce qui est compatible ; le seuil de 82 et les multiplicateurs aussi. La **générale**,
    où un pli du partenaire fait chuter, ne l'est pas : elle demande un objectif de solveur dédié.
+   **GEN-02** : la générale est marquée, mais un monde lu depuis les points DD
+   (`DealOutcome::from_ns_card_points`) n'a pas les plis par joueur : sa générale y est toujours
+   chutée. À reprendre avec l'objectif du solveur (GEN-03).
 3. **Espace d'actions d'enchères à 43** : présent dans `bidding.rs`, `bid/bid_obs.rs`,
    `suit_perm::permute_bid_action`, `bid/bid_net.rs` (`NUM_ACTIONS = 43`), `agent/bid.rs`
    (`0..43`), `agent/bid_rollout.rs` (`(1<<43)-1`), `joint_env.rs`, les tokens playgen,

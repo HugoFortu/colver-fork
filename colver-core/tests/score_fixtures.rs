@@ -311,7 +311,6 @@ fn house_fixtures_ann_04() {
 }
 
 #[test]
-#[ignore = "GEN-02 : score de la générale"]
 fn house_fixtures_gen_02() {
     check_owned("GEN-02");
 }
@@ -421,14 +420,17 @@ fn house_policies_are_not_implemented_yet() {
     }
 }
 
-/// La coinche de tes règles refuse ce qui n'est pas encore à elle : la générale
-/// (GEN-02), le capot à 260 (contrée) et la prise classique.
+/// La coinche de tes règles refuse ce qui n'est pas à elle : la générale coinchée,
+/// qui n'existe pas (ARB-10), le capot à 260 (contrée) et la prise classique.
 #[test]
 fn coinche_policy_refuses_what_belongs_to_other_tickets() {
     let base = house_fixtures().remove(0); // S01
     let refused = |f: Fixture| score_deal(ScoringPolicy::Coinche, &outcome(&f, 0)).is_err();
     assert!(!refused(base.clone()));
-    assert!(refused(Fixture { contract: ContractKind::Generale, ..base.clone() }), "générale");
+    let generale = Fixture { contract: ContractKind::Generale, doubling: Doubling::None, ..base.clone() };
+    assert!(!refused(generale.clone()), "générale (GEN-02)");
+    assert!(refused(Fixture { doubling: Doubling::Coinche, ..generale.clone() }), "générale coinchée");
+    assert!(refused(Fixture { doubling: Doubling::Surcoinche, ..generale }), "générale surcoinchée");
     assert!(refused(Fixture { contract: ContractKind::Capot(260), ..base.clone() }), "capot 260");
     assert!(refused(Fixture { contract: ContractKind::Take, ..base }), "prise classique");
 }
@@ -549,4 +551,74 @@ fn house_coinche_deals_never_score_negative() {
     // Les enchères aléatoires montent haut et contrent presque toujours : peu de
     // réussites, mais assez pour exercer la branche.
     assert!(scored > 1000 && made > 20 && doubled > 100, "{scored} donnes, {made} réussies, {doubled} contrées");
+}
+
+/// GEN-02 : générales jouées sous `house_coinche` (générale seule, sans annonces).
+/// Une donne sur deux, le déclarant a les huit atouts et réussit forcément. Barème
+/// d'ARB-07 : réussie T = 162 + 500 + B_T, D = B_D (aucun pli à la défense) ;
+/// chutée T = B_T, D = 162 + 500 + B_D ; multiplicateur 1, aucune prime.
+#[test]
+fn house_coinche_generales_score_per_arb_07() {
+    use colver_core::bid_schema::apply_bid;
+    use colver_core::ruleset::RulesetId;
+    use colver_core::scoring::deal_breakdown;
+    use colver_core::state::{GameState, Phase};
+
+    let house = RulesetId::from_raw(12); // house_coinche, générale seule
+    let (mut scored, mut made) = (0, 0);
+    for i in 0..2000u64 {
+        let mut rng = SplitMix64(0x6E02_0000_0000_0000 ^ i);
+        let dealer = (i % 4) as u8;
+        let declarer = (dealer + 1 + (rng.next() % 4) as u8) % 4;
+        let trump = (rng.next() % 4) as u8;
+        let mut cards: [u8; 32] = core::array::from_fn(|c| c as u8);
+        for k in (1..32).rev() {
+            cards.swap(k, (rng.next() % (k as u64 + 1)) as usize);
+        }
+        if i % 2 == 0 {
+            // Les huit atouts en tête du paquet, donnés au déclarant.
+            cards.sort_by_key(|&c| u8::from(c / 8 != trump));
+            cards.rotate_right(8 * declarer as usize);
+        }
+        let mut hands = [0u32; 4];
+        for (k, &c) in cards.iter().enumerate() {
+            hands[k / 8] |= 1 << c;
+        }
+        let mut state = GameState::new(dealer, hands);
+        state.ruleset = house;
+        while state.current_player != declarer {
+            apply_bid(&mut state, 0).unwrap();
+        }
+        apply_bid(&mut state, 63 + trump).unwrap();
+        assert_eq!(state.phase, Phase::Playing);
+        while !state.is_terminal() {
+            let mask = state.legal_actions();
+            let mut m = mask;
+            for _ in 0..rng.next() % mask.count_ones() as u64 {
+                m &= m - 1;
+            }
+            state.step(m.trailing_zeros() as u8);
+        }
+        let b = deal_breakdown(&state).unwrap_or_else(|e| panic!("donne {i} : {e}"));
+        let taker = (declarer % 2) as usize;
+        let alone = state.tricks_by_player()[declarer as usize] == 8;
+        assert_eq!(b.made, alone, "donne {i} : {b:?}");
+        assert_eq!((b.contract_value, b.multiplier, b.capot_bonus), (500, 1, [0, 0]), "donne {i}");
+        let mut expected = [0i16; 2];
+        if alone {
+            expected[taker] = 662 + b.belote[taker];
+            expected[1 - taker] = b.belote[1 - taker];
+        } else {
+            expected[taker] = b.belote[taker];
+            expected[1 - taker] = 662 + b.belote[1 - taker];
+        }
+        assert_eq!(b.credited, expected, "donne {i} : {b:?}");
+        assert_eq!(b.credited, state.deal_score().scores, "donne {i}");
+        if i % 2 == 0 {
+            assert!(b.made, "donne {i} : huit atouts, générale réussie");
+        }
+        scored += 1;
+        made += usize::from(b.made);
+    }
+    assert!(scored == 2000 && made >= 1000 && made < 2000, "{made} réussies sur {scored}");
 }

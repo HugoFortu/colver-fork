@@ -464,7 +464,7 @@ fn legacy_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
 /// - Les huit plis du preneur valent 162 : aucune prime de capot pour lui, et un
 ///   capot ou une générale non annoncés ne changent pas le contrat.
 ///
-/// La générale annoncée (GEN-02) n'est pas encore marquée.
+/// La générale annoncée a son propre barème : [`coinche_generale_score`].
 fn coinche_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
     let unsupported = |what| {
         Err(ScoringError::Unsupported {
@@ -477,7 +477,7 @@ fn coinche_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
         ContractKind::Points(v) => (v as i16, false),
         ContractKind::Capot(250) => (250, true),
         ContractKind::Capot(_) => return unsupported("this capot value"),
-        ContractKind::Generale => return unsupported("generale contracts yet"),
+        ContractKind::Generale => return coinche_generale_score(o),
         ContractKind::Take => return unsupported("take contracts"),
     };
     let mult = crate::ruleset::BiddingPolicy::Coinche
@@ -539,6 +539,54 @@ fn belote_bonus(state: &GameState) -> [i16; 2] {
         }
     }
     bonus
+}
+
+/// Valeur d'une générale annoncée (C, ARB-07).
+pub const GENERALE_CONTRACT_VALUE: i16 = 500;
+
+/// Générale annoncée en coinche (ARB-07, GEN-02).
+///
+/// - Réussite : le déclarant fait seul les huit plis ([`DealOutcome::generale_made`]).
+///   Un pli du partenaire la fait chuter, même si le camp fait capot.
+/// - Réussie : `T = 162 + 500 + A_T + B_T` (662 hors bonus) ; `D = A_D + B_D`, la
+///   défense n'ayant aucun pli (formule ordinaire du §7.1 avec M = 1).
+/// - Chutée : `T = B_T` ; `D = 162 + 500 + A_D + B_D`.
+/// - Multiplicateur toujours 1 : une générale coinchée n'existe pas (ARB-10) et est
+///   refusée. Aucune autre prime, pas même celle d'un capot de la défense (ARB-07).
+fn coinche_generale_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
+    let c = o.contract;
+    if c.doubling != Doubling::None {
+        return Err(ScoringError::Unsupported {
+            policy: ScoringPolicy::Coinche,
+            what: "doubled generale contracts (ARB-10)",
+        });
+    }
+    let taker = c.team as usize;
+    let defense = 1 - taker;
+    let [p, a, b] = [o.trick_points, o.announcements, o.belote];
+    let made = o.generale_made();
+    let mut credited = [0i16; 2];
+    let mut announcements = [0i16; 2];
+    if made {
+        credited[taker] = TOTAL_PTS + GENERALE_CONTRACT_VALUE + a[taker] + b[taker];
+        credited[defense] = p[defense] + a[defense] + b[defense];
+        announcements = a;
+    } else {
+        credited[taker] = b[taker];
+        credited[defense] = TOTAL_PTS + GENERALE_CONTRACT_VALUE + a[defense] + b[defense];
+        announcements[defense] = a[defense];
+    }
+    Ok(ScoreBreakdown {
+        trick_points: p,
+        sweep: o.sweep,
+        made,
+        contract_value: GENERALE_CONTRACT_VALUE,
+        multiplier: 1,
+        capot_bonus: [0, 0],
+        belote: b,
+        announcements,
+        credited,
+    })
 }
 
 /// Score d'une donne terminée, selon les règles de l'état.
@@ -952,6 +1000,39 @@ mod tests {
             announcements: a,
         };
         score_deal(ScoringPolicy::Coinche, &outcome).unwrap()
+    }
+
+    /// GEN-02 (ARB-07, ARB-10) : déclarant Est (camp E-O).
+    #[test]
+    fn coinche_generale_breakdown() {
+        use Doubling::None as Undoubled;
+        let g = |p, sweep, b, a| coinche(ContractKind::Generale, 1, Undoubled, p, sweep, b, a);
+        // Réussie : 662 + annonces et belote du preneur ; la défense garde sa belote.
+        let b = g([0, 162], Sweep::Player(1), [20, 0], [0, 50]);
+        assert_eq!((b.made, b.contract_value, b.multiplier), (true, 500, 1));
+        assert_eq!(b.credited, [20, 162 + 500 + 50]);
+        // Huit plis du camp dont un du partenaire, ou les huit du partenaire : chute.
+        for sweep in [Sweep::Team(1), Sweep::Player(3)] {
+            let b = g([0, 162], sweep, [0, 20], [0, 0]);
+            assert_eq!((b.made, b.credited), (false, [662, 20]), "{sweep:?}");
+        }
+        // Chute ordinaire, annonces de la défense comprises.
+        let b = g([40, 122], Sweep::None, [20, 0], [100, 0]);
+        assert_eq!((b.made, b.credited, b.announcements), (false, [162 + 500 + 100 + 20, 0], [100, 0]));
+        // Capot de la défense : aucune prime (ARB-07).
+        let b = g([162, 0], Sweep::Team(0), [0, 0], [0, 0]);
+        assert_eq!((b.made, b.capot_bonus, b.credited), (false, [0, 0], [662, 0]));
+        // Coinchée ou surcoinchée : n'existe pas (ARB-10).
+        for doubling in [Doubling::Coinche, Doubling::Surcoinche] {
+            let outcome = DealOutcome {
+                contract: ScoredContract { kind: ContractKind::Generale, team: 1, declarer: 1, doubling },
+                trick_points: [0, 162],
+                sweep: Sweep::Player(1),
+                belote: [0, 0],
+                announcements: [0, 0],
+            };
+            assert!(score_deal(ScoringPolicy::Coinche, &outcome).is_err(), "{doubling:?}");
+        }
     }
 
     #[test]

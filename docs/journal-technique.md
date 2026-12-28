@@ -13,8 +13,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 448 passés, 0 échec, 57 ignorés. Les ignorés comprennent un doctest et 4 groupes de fixtures de tes règles (ANN-04, GEN-02, CON-01, CLA-02). Corpus compris. | GEN-01 |
-| `cargo test -p colver-session` | 62 passés, 0 échec | GEN-01 |
+| `cargo test -p colver-core` | 451 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | GEN-02 |
+| `cargo test -p colver-session` | 63 passés, 0 échec | GEN-02 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -33,6 +33,7 @@ Les autres historiques ont leur propre fichier :
 | AGT-01 | 438 | 57 |
 | ACT-01 | 443 | 57 |
 | GEN-01 | 448 | 57 |
+| GEN-02 | 451 | 56 |
 
 ## Choix par ticket
 
@@ -126,3 +127,14 @@ Les autres historiques ont leur propre fichier :
   - leur état rejoué prend maintenant les règles du match. Avant, il retombait sur `upstream_legacy`, un défaut sans effet tant que tes profils restent fermés.
 - `Match::start(Ruleset, seed)` en `pub(crate)` : les tests de la session ouvrent un match sous tes règles par `Ruleset::for_evaluation`.
 - Coût mesuré du masque v2 : 5,1 ns par appel, contre 3,8 ns pour `legal_bids`. Rollouts inchangés.
+
+### GEN-02 · Score de la générale
+- `coinche_generale_score`, appelée par `coinche_score` pour une générale (ARB-07) :
+  - réussie, T = 162 + 500 + A_T + B_T et D = A_D + B_D (formule ordinaire du §7.1 avec M = 1, la défense n'ayant aucun pli) ;
+  - chutée, T = B_T et D = 162 + 500 + A_D + B_D.
+- Pas de prime de capot pour la défense sur une générale chutée (« aucune autre prime », ARB-07).
+- Une générale coinchée est refusée (`Unsupported`, ARB-10).
+- Fixtures S18 et S19 actives.
+- Le test de SCO-01 qui exigeait le refus de la générale « jusqu'à GEN-02 » exige maintenant le refus de la générale coinchée.
+- La générale en contrée (prime de 350, ARB-06) viendra avec CON-01.
+- La recherche lit encore une générale comme chutée : `from_ns_card_points` n'a pas les plis par joueur. À reprendre en GEN-03.

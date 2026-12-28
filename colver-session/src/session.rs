@@ -455,6 +455,39 @@ pub(crate) mod tests {
         assert_eq!(m.observe(seat).contract.map(|c| c.contract), Some(Contract::Generale { trump: Trump::Hearts }));
     }
 
+    /// GEN-02 : une générale jouée jusqu'au bout est marquée par le barème d'ARB-07.
+    #[test]
+    fn generale_deal_is_scored() {
+        use crate::types::Trump;
+        let mut m = house_coinche(3);
+        let declarer = m.current_player().unwrap();
+        m.apply_action(declarer, generale(Trump::Clubs), m.revision()).unwrap();
+        let mut ended = None;
+        while m.phase() == Phase::Play {
+            let seat = m.current_player().unwrap();
+            let card = m.legal_actions(seat)[0];
+            let t = m.apply_action(seat, card, m.revision()).unwrap();
+            ended = t.events.into_iter().find_map(|e| match e.event {
+                Event::DealEnded { result, .. } => Some(result),
+                _ => None,
+            });
+        }
+        let result = ended.expect("donne terminée");
+        let alone = m.state.tricks_by_player()[declarer.index() as usize] == 8;
+        let belote = scoring::deal_breakdown(&m.state).unwrap().belote;
+        let (taker, defense) = if declarer.index() % 2 == 0 { (0, 1) } else { (1, 0) };
+        let mut expected = [0i32; 2];
+        if alone {
+            expected[taker] = 662 + i32::from(belote[taker]);
+            expected[defense] = i32::from(belote[defense]);
+        } else {
+            expected[taker] = i32::from(belote[taker]);
+            expected[defense] = 662 + i32::from(belote[defense]);
+        }
+        assert_eq!((result.scores.ns, result.scores.ew), (expected[0], expected[1]));
+        assert!(!result.voided);
+    }
+
     /// Sous `upstream_legacy`, la générale reste refusée.
     #[test]
     fn generale_is_refused_under_upstream_legacy() {
