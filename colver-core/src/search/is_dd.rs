@@ -25,7 +25,7 @@ use crate::determinize::{determinize_greedy, determinize_weighted};
 use crate::dmc_net::DmcNet;
 use crate::dmc_obs::{self, EnvTracking, OBS_DIM_TR};
 use crate::worlds::{World, WorldSource};
-use crate::scoring::{deal_score_from_card_points, CAPOT_PTS, TOTAL_PTS};
+use crate::scoring::{deal_score_delta_with_belote, TOTAL_PTS};
 use crate::solver::{new_tt_buffer, solve_with_scores};
 use crate::state::{GameState, Phase};
 
@@ -86,7 +86,7 @@ pub enum PlayObjective {
 // [`scoring::total_card_points`] et [`scoring::final_belote`] : les pages
 // d'analyse ont le même besoin de convertir une valeur DD en score de donne, et
 // le barème n'a le droit d'exister qu'à un seul endroit.
-use crate::scoring::{final_belote, total_card_points};
+use crate::scoring::final_belote;
 
 /// Configuration for IS-DD search.
 ///
@@ -613,18 +613,8 @@ impl IsDdSearch {
     ) -> f64 {
         match objective {
             PlayObjective::CardPoints => ns_card_pts as f64,
-            PlayObjective::DealScore => {
-                let total = total_card_points(world, ns_card_pts);
-                let card = [ns_card_pts, total - ns_card_pts];
-                let taker = world.contract.team as usize;
-                let s = deal_score_from_card_points(
-                    &world.contract,
-                    card,
-                    belote,
-                    card[taker] == CAPOT_PTS,
-                );
-                (s.scores[0] - s.scores[1]) as f64
-            }
+            // Le barème du profil du monde, le même que la feuille de marque (RUL-02).
+            PlayObjective::DealScore => deal_score_delta_with_belote(world, ns_card_pts, belote) as f64,
         }
     }
 
@@ -1838,6 +1828,7 @@ mod tests {
     /// mieux revenir aux points cartes qu'optimiser une fiction.
     #[test]
     fn deal_score_is_flat_below_the_contract_and_jumps_at_it() {
+        use crate::scoring::deal_score_from_card_points;
         use crate::state::Contract;
         // Contrat à 100 pour N-S, sans coinche, sans belote.
         let contract = Contract { trump: 0, value: 10, team: 0, coinche: 0 };
@@ -1871,6 +1862,7 @@ mod tests {
     /// déplacer la marche.
     #[test]
     fn belote_moves_the_contract_threshold_not_just_the_total() {
+        use crate::scoring::deal_score_from_card_points;
         use crate::state::Contract;
         let contract = Contract { trump: 0, value: 10, team: 0, coinche: 0 }; // 100 pour N-S
         let made = |x: i16, belote: [i16; 2]| -> bool {

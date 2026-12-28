@@ -19,18 +19,393 @@
 //! the nearest 10 (§9.2), but this engine and the web score sheet both keep the raw sum, so a
 //! donne marks the same number everywhere. This is what makes `TOTAL_PTS` visible: a chute now
 //! marks 162 + contrat, not 160 + contrat.
+//!
+//! # Politiques de score (RUL-02)
+//!
+//! Le barème ci-dessus est celui du profil `upstream_legacy`. Depuis RUL-02 il n'est
+//! plus qu'une [`ScoringPolicy`] parmi d'autres : [`score_deal`] lit le **résultat
+//! brut** d'une donne ([`DealOutcome`] : contrat, points de plis, capot ou générale,
+//! belotes, annonces retenues) et rend un [`ScoreBreakdown`] (réussite, valeur du
+//! contrat, multiplicateur, primes, points crédités par camp). C'est le seul endroit
+//! où une donne se marque : [`compute_deal_score`], [`deal_score_delta`] (IS-DD) et
+//! [`contract_made`] y passent tous, avec la politique du profil de l'état
+//! (`GameState::ruleset`). Les politiques maison sont déclarées mais refusées
+//! ([`ScoringError::NotImplemented`]) tant que leur ticket n'est pas fait.
 
+use core::fmt;
+
+use crate::ruleset::ScoringPolicy;
 use crate::state::*;
 
 /// Every card point of a deal, dix de der (10) included.
 pub const TOTAL_PTS: i16 = 162;
 /// Same total when the taker wins all 8 tricks — dix de der is worth 100 on a capot.
 pub const CAPOT_PTS: i16 = 252;
+/// Écart entre les deux : la prime d'un capot (dix de der à 100 au lieu de 10).
+const CAPOT_BONUS: i16 = CAPOT_PTS - TOTAL_PTS;
 
 /// Result of scoring a deal.
 #[derive(Debug, Clone, Copy)]
 pub struct DealScore {
     pub scores: [i16; 2], // [NS, EW] — can be negative conceptually but we use signed for flexibility
+}
+
+// ── Résultat brut d'une donne ──
+
+/// Nature du contrat, telle que le barème la lit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContractKind {
+    /// Contrat en points, avec sa valeur (80, 90…). Sous `upstream_legacy`, 0 désigne
+    /// une donne sans contrat.
+    Points(u16),
+    /// Capot annoncé, avec sa valeur : 250 en coinche, 260 en contrée.
+    Capot(u16),
+    /// Générale annoncée (C = 500, ARB-07).
+    Generale,
+    /// Belote classique : prise d'une couleur, sans valeur annoncée.
+    Take,
+}
+
+/// Niveau de contre. Le facteur appliqué dépend de la politique : ×2 puis ×3 sous
+/// `upstream_legacy`, ×2 puis ×4 en maison (M du §7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Doubling {
+    None,
+    Coinche,
+    Surcoinche,
+}
+
+impl Doubling {
+    /// Depuis `Contract::coinche` (0, 1, 2).
+    pub const fn from_level(level: u8) -> Option<Doubling> {
+        match level {
+            0 => Some(Doubling::None),
+            1 => Some(Doubling::Coinche),
+            2 => Some(Doubling::Surcoinche),
+            _ => None,
+        }
+    }
+}
+
+/// Le contrat d'une donne, pour le barème.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScoredContract {
+    pub kind: ContractKind,
+    /// Camp preneur (0 = N-S, 1 = E-O).
+    pub team: u8,
+    /// Siège du preneur : celui qui doit faire seul les huit plis d'une générale.
+    pub declarer: u8,
+    pub doubling: Doubling,
+}
+
+impl ScoredContract {
+    /// Depuis le contrat du moteur (`upstream_legacy` : points 80–160 ou capot 250).
+    ///
+    /// # Panics
+    /// Si `contract.coinche` n'est pas 0, 1 ou 2 — le barème historique s'arrêtait
+    /// déjà sur ce cas (`unreachable!`).
+    pub fn from_legacy(contract: &Contract, declarer: u8) -> ScoredContract {
+        let kind = if contract.is_capot() {
+            ContractKind::Capot(contract.point_value())
+        } else {
+            ContractKind::Points(contract.point_value())
+        };
+        let doubling = Doubling::from_level(contract.coinche)
+            .unwrap_or_else(|| panic!("niveau de coinche invalide : {}", contract.coinche));
+        ScoredContract {
+            kind,
+            team: contract.team,
+            declarer,
+            doubling,
+        }
+    }
+}
+
+/// Qui a fait les huit plis de la donne.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sweep {
+    /// Les plis sont partagés entre les deux camps.
+    None,
+    /// Le camp a fait les huit plis (capot), et aucun joueur ne les a tous faits seul —
+    /// ou la répartition par joueur n'est pas connue (solveur DD, état sans plis par
+    /// joueur avant RUL-04).
+    Team(u8),
+    /// Le joueur a fait seul les huit plis (générale, annoncée ou non). Son camp a
+    /// donc fait capot.
+    Player(u8),
+}
+
+impl Sweep {
+    /// Depuis le nombre de plis de chaque joueur.
+    pub fn from_tricks_by_player(tricks: [u8; 4]) -> Sweep {
+        if let Some(seat) = (0..4u8).find(|&s| tricks[s as usize] == 8) {
+            return Sweep::Player(seat);
+        }
+        match (0..2u8).find(|&t| tricks[t as usize] + tricks[t as usize + 2] == 8) {
+            Some(team) => Sweep::Team(team),
+            None => Sweep::None,
+        }
+    }
+
+    /// Le camp qui a fait capot, s'il y en a un.
+    pub const fn team(self) -> Option<u8> {
+        match self {
+            Sweep::None => None,
+            Sweep::Team(t) => Some(t),
+            Sweep::Player(s) => Some(s % 2),
+        }
+    }
+}
+
+/// Résultat brut d'une donne : tout ce que le barème lit, rien de plus.
+///
+/// Les tableaux par camp sont indexés `[N-S, E-O]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DealOutcome {
+    pub contract: ScoredContract,
+    /// Points de plis par camp, **dix de der à 10** : somme 162 (P du §7). La prime
+    /// d'un capot n'y est pas, elle se déduit de `sweep`.
+    pub trick_points: [i16; 2],
+    pub sweep: Sweep,
+    /// Belotes par camp (B), en points.
+    pub belote: [i16; 2],
+    /// Annonces retenues après comparaison, par camp (A), en points.
+    pub announcements: [i16; 2],
+}
+
+impl DealOutcome {
+    /// Donne terminée d'un état du moteur.
+    ///
+    /// Le moteur compte le dix de der à 100 sur un capot (`state.points` à 252) ; la
+    /// prime est retirée des points de plis et portée par `sweep`. Le capot vient de
+    /// `tricks_won`, donc `Sweep::Team` : les plis par joueur arrivent avec RUL-04.
+    pub fn from_state(state: &GameState) -> DealOutcome {
+        let taker = state.contract.team as usize;
+        let defense = 1 - taker;
+        let sweep = if state.tricks_won[taker] == 8 {
+            Sweep::Team(taker as u8)
+        } else if state.tricks_won[defense] == 8 {
+            Sweep::Team(defense as u8)
+        } else {
+            Sweep::None
+        };
+        DealOutcome::from_engine_points(
+            ScoredContract::from_legacy(&state.contract, state.last_bidder),
+            [state.points[0] as i16, state.points[1] as i16],
+            sweep,
+            belote_bonus(state),
+        )
+    }
+
+    /// Donne vue depuis un total N-S **final** en points cartes du moteur (dix de der
+    /// à 100 sur capot) — ce que rend le solveur DD pour un monde.
+    ///
+    /// Le total de la donne vient de [`total_card_points`] ; un camp à 252 a fait
+    /// capot. `belote` est la belote finale par camp (voir [`final_belote`]).
+    pub fn from_ns_card_points(state: &GameState, ns_card_pts: i16, belote: [i16; 2]) -> DealOutcome {
+        let total = total_card_points(state, ns_card_pts);
+        let card = [ns_card_pts, total - ns_card_pts];
+        let taker = state.contract.team as usize;
+        let defense = 1 - taker;
+        let sweep = if card[taker] == CAPOT_PTS {
+            Sweep::Team(taker as u8)
+        } else if card[defense] == CAPOT_PTS {
+            Sweep::Team(defense as u8)
+        } else {
+            Sweep::None
+        };
+        DealOutcome::from_engine_points(
+            ScoredContract::from_legacy(&state.contract, state.last_bidder),
+            card,
+            sweep,
+            belote,
+        )
+    }
+
+    /// Points du moteur (dix de der à 100 pour le camp qui a fait capot) ramenés à
+    /// la convention de `trick_points`.
+    fn from_engine_points(contract: ScoredContract, mut points: [i16; 2], sweep: Sweep, belote: [i16; 2]) -> DealOutcome {
+        if let Some(team) = sweep.team() {
+            points[team as usize] -= CAPOT_BONUS;
+        }
+        DealOutcome {
+            contract,
+            trick_points: points,
+            sweep,
+            belote,
+            announcements: [0, 0],
+        }
+    }
+}
+
+/// Le score d'une donne, détaillé.
+///
+/// `credited` fait foi. Les autres champs disent d'où il vient ; ils ne s'additionnent
+/// pas forcément (une politique peut multiplier une somme, ou créditer 162 points
+/// fixes au lieu des points de plis réels).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScoreBreakdown {
+    /// Points de plis par camp (P), dix de der à 10, tels que reçus.
+    pub trick_points: [i16; 2],
+    /// Qui a fait les huit plis : capot ou générale détectés, annoncés ou non.
+    pub sweep: Sweep,
+    /// Critère de réussite du contrat, distinct du score crédité.
+    pub made: bool,
+    /// Valeur du contrat (C).
+    pub contract_value: i16,
+    /// Facteur de contre appliqué (M).
+    pub multiplier: i16,
+    /// Prime de capot comptée, par camp.
+    pub capot_bonus: [i16; 2],
+    /// Belotes comptées, par camp, après attribution.
+    pub belote: [i16; 2],
+    /// Annonces comptées, par camp, après attribution.
+    pub announcements: [i16; 2],
+    /// Points crédités au score du match, par camp.
+    pub credited: [i16; 2],
+}
+
+/// Refus de marquer une donne.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScoringError {
+    /// L'état désigne des règles inconnues (`GameState::ruleset`, octet brut).
+    InvalidRuleset(u8),
+    /// Politique déclarée mais pas encore implémentée.
+    NotImplemented(ScoringPolicy),
+    /// Élément du résultat que cette politique ne connaît pas.
+    Unsupported { policy: ScoringPolicy, what: &'static str },
+}
+
+impl fmt::Display for ScoringError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ScoringError::InvalidRuleset(id) => write!(f, "game state has no valid ruleset (id {id})"),
+            ScoringError::NotImplemented(policy) => write!(f, "scoring policy {policy:?} is not implemented yet"),
+            ScoringError::Unsupported { policy, what } => {
+                write!(f, "scoring policy {policy:?} does not support {what}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ScoringError {}
+
+/// Marque une donne selon une politique.
+pub fn score_deal(policy: ScoringPolicy, outcome: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
+    match policy {
+        ScoringPolicy::Legacy => legacy_score(outcome),
+        ScoringPolicy::Coinche | ScoringPolicy::Contree | ScoringPolicy::Classic => {
+            Err(ScoringError::NotImplemented(policy))
+        }
+    }
+}
+
+/// Politique de score des règles de l'état.
+#[inline]
+pub fn scoring_policy(state: &GameState) -> Result<ScoringPolicy, ScoringError> {
+    state
+        .ruleset
+        .rules()
+        .map(|r| r.scoring)
+        .ok_or(ScoringError::InvalidRuleset(state.ruleset.as_u8()))
+}
+
+/// Score détaillé d'une donne terminée, selon les règles de l'état.
+pub fn deal_breakdown(state: &GameState) -> Result<ScoreBreakdown, ScoringError> {
+    score_deal(scoring_policy(state)?, &DealOutcome::from_state(state))
+}
+
+/// [`score_deal`] sous la politique de l'état. Un état produit par le moteur a
+/// toujours un barème : `Ruleset::new` refuse les profils non implémentés.
+#[inline]
+fn score_for_state(state: &GameState, outcome: &DealOutcome) -> ScoreBreakdown {
+    scoring_policy(state)
+        .and_then(|policy| score_deal(policy, outcome))
+        .unwrap_or_else(|e| panic!("barème indisponible : {e}"))
+}
+
+/// Barème `upstream_legacy` : le module en tête de fichier, inchangé depuis le
+/// 2026-07-31. Il compte en points cartes du moteur — 252 pour le camp qui a fait
+/// capot — d'où la prime remise ici sur `trick_points`.
+fn legacy_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
+    let unsupported = |what| {
+        Err(ScoringError::Unsupported {
+            policy: ScoringPolicy::Legacy,
+            what,
+        })
+    };
+    let c = o.contract;
+    let (contract_value, is_capot_contract) = match c.kind {
+        ContractKind::Points(v) => (v as i16, false),
+        ContractKind::Capot(250) => (250, true),
+        ContractKind::Capot(_) => return unsupported("this capot value"),
+        ContractKind::Generale => return unsupported("generale contracts"),
+        ContractKind::Take => return unsupported("take contracts"),
+    };
+    if o.announcements != [0, 0] {
+        return unsupported("announcements");
+    }
+    let mult: i16 = match c.doubling {
+        Doubling::None => 1,
+        Doubling::Coinche => 2,
+        Doubling::Surcoinche => 3,
+    };
+
+    let taker = c.team as usize;
+    let defense = 1 - taker;
+    let sweep_team = o.sweep.team();
+    let card = |t: usize| o.trick_points[t] + if sweep_team == Some(t as u8) { CAPOT_BONUS } else { 0 };
+    let (taker_pts, defense_pts) = (card(taker), card(defense));
+    let capot_realise = sweep_team == Some(c.team);
+    let belote = o.belote;
+    let total_belote = belote[0] + belote[1];
+
+    // Réussite : 8 plis pour un capot annoncé, sinon points + belote du preneur ≥ contrat.
+    let made = if is_capot_contract {
+        capot_realise
+    } else {
+        taker_pts + belote[taker] >= contract_value
+    };
+
+    let mut credited = [0i16; 2];
+    let mut belote_counted = [0i16; 2];
+    let mut capot_bonus = [0i16; 2];
+    if made {
+        if capot_realise {
+            capot_bonus[taker] = CAPOT_BONUS;
+        }
+        if mult == 1 {
+            // Preneurs : leurs points + contrat + leur belote. Défense : ses points et sa
+            // belote — seulement sa belote sous un capot annoncé, où elle n'a aucun pli.
+            credited[taker] = taker_pts + contract_value + belote[taker];
+            credited[defense] = if is_capot_contract { 0 } else { defense_pts } + belote[defense];
+            belote_counted = belote;
+        } else {
+            // Contré ou surcontré réussi : tous les points cartes de la donne (252 si le
+            // preneur a fait les 8 plis, même sans capot annoncé) + contrat × mult + toute
+            // la belote. Défense : rien.
+            let base = if capot_realise { CAPOT_PTS } else { TOTAL_PTS };
+            credited[taker] = base + contract_value * mult + total_belote;
+            belote_counted[taker] = total_belote;
+        }
+    } else {
+        // Chute : la défense prend les 162 points et le contrat × mult, plus toute la
+        // belote, quel que soit le partage réel des plis.
+        credited[defense] = TOTAL_PTS + contract_value * mult + total_belote;
+        belote_counted[defense] = total_belote;
+    }
+
+    Ok(ScoreBreakdown {
+        trick_points: o.trick_points,
+        sweep: o.sweep,
+        made,
+        contract_value,
+        multiplier: mult,
+        capot_bonus,
+        belote: belote_counted,
+        announcements: [0, 0],
+        credited,
+    })
 }
 
 /// Compute belote bonus per team (0 or 20).
@@ -44,20 +419,21 @@ fn belote_bonus(state: &GameState) -> [i16; 2] {
     bonus
 }
 
+/// Score d'une donne terminée, selon les règles de l'état.
+///
+/// # Panics
+/// Si l'état désigne des règles sans barème implémenté (voir [`deal_breakdown`],
+/// qui rend l'erreur).
 pub fn compute_deal_score(state: &GameState) -> DealScore {
-    let taker = state.contract.team as usize;
-    deal_score_from_card_points(
-        &state.contract,
-        [state.points[0] as i16, state.points[1] as i16],
-        belote_bonus(state),
-        state.tricks_won[taker] == 8,
-    )
+    DealScore {
+        scores: score_for_state(state, &DealOutcome::from_state(state)).credited,
+    }
 }
 
-/// Le barème, à partir des seuls points cartes — sans état terminal.
+/// Le barème `upstream_legacy`, à partir des seuls points cartes — sans état terminal.
 ///
-/// Même arithmétique que [`compute_deal_score`], qui n'en est plus que le
-/// lecteur d'état. Elle est publique parce qu'IS-DD en a besoin : le solveur DD
+/// Les pages d'analyse et `bench_match_equity` s'en servent ; IS-DD passe désormais
+/// par [`deal_score_delta_with_belote`], qui suit le profil du monde. Le solveur DD
 /// rend des **points cartes** par carte et par monde, or ce ne sont pas eux qui
 /// décident une donne. L'écart entre les deux est une marche de `4V` au seuil du
 /// contrat, et une pente nulle en dessous — voir [docs/classement_et_scoring.md].
@@ -70,98 +446,20 @@ pub fn deal_score_from_card_points(
     belote: [i16; 2],
     capot_realise: bool,
 ) -> DealScore {
-    let taker = contract.team as usize;
-    let defense = 1 - taker;
-
-    let total_belote = belote[0] + belote[1];
-
-    let contract_value = contract.point_value() as i16;
-    let coinche = contract.coinche;
-    let is_capot_contract = contract.is_capot();
-
-    let taker_pts = card_pts[taker];
-    let defense_pts = card_pts[defense];
-
-    // Total points including belote for determining réussi/chute
-    let taker_total = taker_pts + belote[taker];
-
-    let mut scores = [0i16; 2];
-
-    if is_capot_contract {
-        let reussi = capot_realise;
-
-        if reussi {
-            // Capot announced and made: taker_pts=252 (dix de der=100) + contract(250)
-            match coinche {
-                0 => {
-                    // Preneurs: 252 + 250 + belote = 502. Défenseurs: their belote only.
-                    scores[taker] = taker_pts + contract_value + belote[taker];
-                    scores[defense] = belote[defense];
-                }
-                1 => {
-                    // Contré réussi: 252 (capot réalisé base) + 250×2 + belote = 752
-                    scores[taker] = CAPOT_PTS + contract_value * 2 + total_belote;
-                    scores[defense] = 0;
-                }
-                2 => {
-                    // Surcontré réussi: 252 (capot réalisé base) + 250×3 + belote = 1002
-                    scores[taker] = CAPOT_PTS + contract_value * 3 + total_belote;
-                    scores[defense] = 0;
-                }
-                _ => unreachable!(),
-            }
-        } else {
-            // Capot announced but chute (< 8 tricks)
-            scores[taker] = 0;
-            match coinche {
-                0 => scores[defense] = TOTAL_PTS + contract_value + total_belote,
-                1 => scores[defense] = TOTAL_PTS + contract_value * 2 + total_belote,
-                2 => scores[defense] = TOTAL_PTS + contract_value * 3 + total_belote,
-                _ => unreachable!(),
-            }
-        }
+    let sweep = if capot_realise {
+        Sweep::Team(contract.team)
     } else {
-        // Non-capot contract
-        let reussi = taker_total >= contract_value;
-
-        if reussi {
-            // Base for contré/surcontré réussi: every card point of the deal — 252 if the
-            // taker took all 8 tricks (even when capot was not announced), 162 otherwise.
-            let contre_base = if capot_realise { CAPOT_PTS } else { TOTAL_PTS };
-
-            match coinche {
-                0 => {
-                    // Standard réussi: preneurs = their_points + contract + their_belote
-                    // Défenseurs = their_points + their_belote
-                    scores[taker] = taker_pts + contract_value + belote[taker];
-                    scores[defense] = defense_pts + belote[defense];
-                }
-                1 => {
-                    // Contré réussi: base + contract×2 + belote
-                    scores[taker] = contre_base + contract_value * 2 + total_belote;
-                    scores[defense] = 0;
-                }
-                2 => {
-                    // Surcontré réussi: base + contract×3 + belote
-                    scores[taker] = contre_base + contract_value * 3 + total_belote;
-                    scores[defense] = 0;
-                }
-                _ => unreachable!(),
-            }
-        } else {
-            // Chute: the defense takes the contract and all 162 card points, × multiplier on
-            // the contract only, plus every belote.
-            scores[taker] = 0;
-            match coinche {
-                0 => scores[defense] = TOTAL_PTS + contract_value + total_belote,
-                1 => scores[defense] = TOTAL_PTS + contract_value * 2 + total_belote,
-                2 => scores[defense] = TOTAL_PTS + contract_value * 3 + total_belote,
-                _ => unreachable!(),
-            }
-        }
-    }
-
-    DealScore { scores }
+        Sweep::None
+    };
+    // Le siège du preneur n'est pas connu ici ; le barème legacy ne le lit pas.
+    let outcome = DealOutcome::from_engine_points(
+        ScoredContract::from_legacy(contract, contract.team),
+        card_pts,
+        sweep,
+        belote,
+    );
+    let s = score_deal(ScoringPolicy::Legacy, &outcome).expect("contrat upstream_legacy, sans annonces");
+    DealScore { scores: s.credited }
 }
 
 // ── Du solveur DD au barème ──
@@ -232,23 +530,24 @@ pub fn final_belote(
 ///
 /// `played_by[seat]` = les cartes que ce siège a déjà posées, nécessaires pour
 /// reconstituer la belote finale.
+///
+/// Le barème est celui du profil de l'état (`GameState::ruleset`).
 #[inline]
 pub fn deal_score_delta(
     state: &GameState,
     played_by: &[crate::card::CardSet; 4],
     ns_card_pts: i16,
 ) -> i16 {
-    let total = total_card_points(state, ns_card_pts);
-    let card = [ns_card_pts, total - ns_card_pts];
-    let taker = state.contract.team as usize;
     let belote = final_belote(&state.hands, played_by, state.contract.trump);
-    let s = deal_score_from_card_points(
-        &state.contract,
-        card,
-        belote,
-        card[taker] == CAPOT_PTS,
-    );
-    s.scores[0] - s.scores[1]
+    deal_score_delta_with_belote(state, ns_card_pts, belote)
+}
+
+/// [`deal_score_delta`] quand la belote finale par camp est déjà connue — c'est le
+/// cas d'IS-DD, qui la calcule une fois par monde.
+#[inline]
+pub fn deal_score_delta_with_belote(state: &GameState, ns_card_pts: i16, belote: [i16; 2]) -> i16 {
+    let s = score_for_state(state, &DealOutcome::from_ns_card_points(state, ns_card_pts, belote));
+    s.credited[0] - s.credited[1]
 }
 
 /// Le contrat est-il tenu, pour un total N-S en points cartes donné ?
@@ -261,20 +560,16 @@ pub fn deal_score_delta(
 ///
 /// La belote compte : `scoring` l'ajoute au total du preneur pour décider de la
 /// réussite, donc elle **déplace le seuil** au lieu d'ajouter 20 points au bout.
+///
+/// C'est le critère `made` du [`ScoreBreakdown`], sous le barème du profil de l'état.
 #[inline]
 pub fn contract_made(
     state: &GameState,
     played_by: &[crate::card::CardSet; 4],
     ns_card_pts: i16,
 ) -> bool {
-    let total = total_card_points(state, ns_card_pts);
-    let taker = state.contract.team as usize;
-    let card = [ns_card_pts, total - ns_card_pts];
-    if state.contract.is_capot() {
-        return card[taker] == CAPOT_PTS;
-    }
     let belote = final_belote(&state.hands, played_by, state.contract.trump);
-    card[taker] + belote[taker] >= state.contract.point_value() as i16
+    score_for_state(state, &DealOutcome::from_ns_card_points(state, ns_card_pts, belote)).made
 }
 
 /// La **marche** du barème : le plus grand saut de [`deal_score_delta`] entre
@@ -371,6 +666,168 @@ mod tests {
             coinche,
         };
         state
+    }
+
+    /// Le barème tel qu'il était avant RUL-02, **figé** : référence de non-régression
+    /// de la politique `upstream_legacy`, et rien d'autre. Ne pas l'appeler hors test.
+    fn frozen_legacy(contract: &Contract, card_pts: [i16; 2], belote: [i16; 2], capot_realise: bool) -> [i16; 2] {
+        let taker = contract.team as usize;
+        let defense = 1 - taker;
+        let total_belote = belote[0] + belote[1];
+        let v = contract.point_value() as i16;
+        let mult = [1i16, 2, 3][contract.coinche as usize];
+        let mut s = [0i16; 2];
+        let reussi = if contract.is_capot() {
+            capot_realise
+        } else {
+            card_pts[taker] + belote[taker] >= v
+        };
+        if !reussi {
+            s[defense] = TOTAL_PTS + v * mult + total_belote;
+        } else if mult > 1 {
+            let base = if capot_realise { CAPOT_PTS } else { TOTAL_PTS };
+            s[taker] = base + v * mult + total_belote;
+        } else if contract.is_capot() {
+            s[taker] = card_pts[taker] + v + belote[taker];
+            s[defense] = belote[defense];
+        } else {
+            s[taker] = card_pts[taker] + v + belote[taker];
+            s[defense] = card_pts[defense] + belote[defense];
+        }
+        s
+    }
+
+    /// Tous les contrats, camps, contres, belotes, et tous les totaux N-S de 0 à 252 :
+    /// la politique `upstream_legacy` rend exactement l'ancien barème, par les trois
+    /// portes d'entrée (points cartes, valeur DD, état terminal).
+    #[test]
+    fn legacy_policy_is_the_frozen_barème_everywhere() {
+        let mut checked = 0;
+        for value in [0u8, 8, 9, 10, 11, 12, 13, 14, 15, 16, 25] {
+            for team in 0..2u8 {
+                for coinche in 0..3u8 {
+                    let contract = Contract { trump: 2, value, team, coinche };
+                    for belote in [[0, 0], [20, 0], [0, 20], [20, 20]] {
+                        for ns in 0..=CAPOT_PTS {
+                            for total in [TOTAL_PTS, CAPOT_PTS] {
+                                if ns > total {
+                                    continue;
+                                }
+                                let card = [ns, total - ns];
+                                for capot in [false, true] {
+                                    assert_eq!(
+                                        deal_score_from_card_points(&contract, card, belote, capot).scores,
+                                        frozen_legacy(&contract, card, belote, capot),
+                                        "{contract:?} {card:?} {belote:?} capot={capot}"
+                                    );
+                                }
+                            }
+                            // Valeur DD : même conversion que l'ancien `deal_score_delta`.
+                            let mut state = make_playing_state(team, value, 2, coinche);
+                            for tricks in [0u8, 1] {
+                                state.tricks_won = [tricks, 0];
+                                let total = total_card_points(&state, ns);
+                                if ns > total {
+                                    continue;
+                                }
+                                let card = [ns, total - ns];
+                                let old = frozen_legacy(&contract, card, belote, card[team as usize] == CAPOT_PTS);
+                                assert_eq!(deal_score_delta_with_belote(&state, ns, belote), old[0] - old[1]);
+                                let made = DealOutcome::from_ns_card_points(&state, ns, belote);
+                                let made = score_deal(ScoringPolicy::Legacy, &made).unwrap().made;
+                                let old_made = if contract.is_capot() {
+                                    card[team as usize] == CAPOT_PTS
+                                } else {
+                                    card[team as usize] + belote[team as usize] >= contract.point_value() as i16
+                                };
+                                assert_eq!(made, old_made, "{contract:?} ns={ns}");
+                                checked += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
+
+        // État terminal : points du moteur et plis, y compris incohérents entre eux.
+        for value in [8u8, 10, 16, 25] {
+            for team in 0..2u8 {
+                for coinche in 0..3u8 {
+                    for (pts, tricks) in [(0u8, 0u8), (81, 4), (100, 5), (162, 7), (162, 8), (252, 8), (252, 7)] {
+                        for (tb, db) in [(0u8, 0u8), (2, 0), (0, 2), (1, 2)] {
+                            let other = if pts == 252 { 0 } else { 162 - pts };
+                            let state = make_scored_state(team, value, 2, coinche, pts, other, tricks, tb, db);
+                            let taker = team as usize;
+                            let card = [state.points[0] as i16, state.points[1] as i16];
+                            let old = frozen_legacy(&state.contract, card, belote_bonus(&state), state.tricks_won[taker] == 8);
+                            assert_eq!(compute_deal_score(&state).scores, old, "{:?} {pts} {tricks}", state.contract);
+                            assert_eq!(deal_breakdown(&state).unwrap().credited, old);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn breakdown_explains_the_legacy_score() {
+        // 100 par N-S, 88 points + belote : réussi grâce à la belote.
+        let state = make_scored_state(0, 10, 1, 0, 88, 74, 4, 2, 0);
+        let b = deal_breakdown(&state).unwrap();
+        assert_eq!(
+            b,
+            ScoreBreakdown {
+                trick_points: [88, 74],
+                sweep: Sweep::None,
+                made: true,
+                contract_value: 100,
+                multiplier: 1,
+                capot_bonus: [0, 0],
+                belote: [20, 0],
+                announcements: [0, 0],
+                credited: [208, 74],
+            }
+        );
+        // Capot annoncé et contré par E-O : prime de capot, toute la belote au preneur.
+        let state = make_scored_state(1, 25, 0, 1, 252, 0, 8, 2, 2);
+        let b = deal_breakdown(&state).unwrap();
+        assert_eq!(b.trick_points, [0, 162], "dix de der ramené à 10");
+        assert_eq!(b.sweep, Sweep::Team(1));
+        assert!(b.made);
+        assert_eq!((b.contract_value, b.multiplier), (250, 2));
+        assert_eq!(b.capot_bonus, [0, 90]);
+        assert_eq!(b.belote, [0, 40]);
+        assert_eq!(b.credited, [0, 252 + 500 + 40]);
+        // Chute : toute la belote à la défense, pas de prime pour son capot.
+        let state = make_scored_state(0, 10, 0, 0, 0, 252, 0, 2, 0);
+        let b = deal_breakdown(&state).unwrap();
+        assert!(!b.made);
+        assert_eq!(b.sweep, Sweep::Team(1));
+        assert_eq!((b.capot_bonus, b.belote, b.credited), ([0, 0], [0, 20], [0, 282]));
+    }
+
+    #[test]
+    fn sweep_is_read_from_tricks_by_player() {
+        assert_eq!(Sweep::from_tricks_by_player([2, 2, 2, 2]), Sweep::None);
+        assert_eq!(Sweep::from_tricks_by_player([5, 0, 3, 0]), Sweep::Team(0));
+        assert_eq!(Sweep::from_tricks_by_player([0, 1, 0, 7]), Sweep::Team(1));
+        assert_eq!(Sweep::from_tricks_by_player([0, 0, 8, 0]), Sweep::Player(2));
+        assert_eq!(Sweep::Player(3).team(), Some(1));
+        assert_eq!(Sweep::None.team(), None);
+    }
+
+    #[test]
+    fn a_state_without_a_scoring_policy_is_refused() {
+        use crate::ruleset::RulesetId;
+        let mut state = make_scored_state(0, 10, 1, 0, 100, 62, 5, 0, 0);
+        assert_eq!(scoring_policy(&state), Ok(ScoringPolicy::Legacy));
+        // Octet brut qui ne désigne aucune règle.
+        state.ruleset = RulesetId::from_raw(255);
+        assert_eq!(deal_breakdown(&state), Err(ScoringError::InvalidRuleset(255)));
+        // house_coinche sans option (8) : déclaré, pas encore marqué.
+        state.ruleset = RulesetId::from_raw(8);
+        assert_eq!(deal_breakdown(&state), Err(ScoringError::NotImplemented(ScoringPolicy::Coinche)));
     }
 
     #[test]
