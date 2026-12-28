@@ -201,7 +201,8 @@ Classés du plus invasif au moins invasif.
      donne dans les deux profils. `dd_bid` résout sous les règles de la donne et non plus sous
      celles posées par `setup_dd`. Reste : la sortie E-O de `solve` dérive encore `252 - ns`
      quand `ns == 0`, faux si N-S gagne un pli à 0 point (défaut d'`upstream_legacy`, non corrigé
-     pour garder le profil bit-identique). TA/SA et générale restent à faire (TRU-xx, GEN-03).
+     pour garder le profil bit-identique). TA/SA restent à faire (TRU-xx). **GEN-03** : la générale
+   a sa propre recherche booléenne (`search/generale.rs`), le solveur en points restant inchangé.
 2. **IS-DD (`search/is_dd.rs`)** convertit les points de cartes DD en score par monde via
    `scoring::deal_score_delta_with_belote`, qui applique la politique de score du profil du monde
    (RUL-02). Son exactitude repose sur la **monotonie** du
@@ -210,7 +211,8 @@ Classés du plus invasif au moins invasif.
    où un pli du partenaire fait chuter, ne l'est pas : elle demande un objectif de solveur dédié.
    **GEN-02** : la générale est marquée, mais un monde lu depuis les points DD
    (`DealOutcome::from_ns_card_points`) n'a pas les plis par joueur : sa générale y est toujours
-   chutée. À reprendre avec l'objectif du solveur (GEN-03).
+   chutée. **GEN-03** : IS-DD résout un monde en générale par `search/generale.rs` et le marque
+   par `scoring::generale_score_delta_with_belote`.
 3. **Espace d'actions d'enchères à 43** : présent dans `bidding.rs`, `bid/bid_obs.rs`,
    `suit_perm::permute_bid_action`, `bid/bid_net.rs` (`NUM_ACTIONS = 43`), `agent/bid.rs`
    (`0..43`), `agent/bid_rollout.rs` (`(1<<43)-1`), `joint_env.rs`, les tokens playgen,

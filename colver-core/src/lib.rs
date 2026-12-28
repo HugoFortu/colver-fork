@@ -1,7 +1,7 @@
 pub mod engine;
 pub use engine::{card, state, bidding, bid_schema, trick, play, scoring, game, cfn, match_end, ruleset};
 pub mod search;
-pub use search::{solver, determinize, rollout};
+pub use search::{solver, generale, determinize, rollout};
 #[cfg(feature = "rand")]
 pub use search::{mcts, naive_ismcts, smart_ismcts, is_dd};
 

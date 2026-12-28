@@ -1,4 +1,5 @@
 pub mod solver;
+pub mod generale;
 pub mod determinize;
 pub mod rollout;
 #[cfg(feature = "rand")]

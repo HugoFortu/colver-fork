@@ -152,13 +152,23 @@ bidding, `rule` play) are the two `house_coinche` bots. Note that `heuristic` pl
 reads all four hands (it was written for rollouts); at a table it only ever sees a
 masked position, so `rule` is the hidden-information choice.
 
+**Générale (GEN-03).** Bots never announce a générale: every bidding strategy
+decides in the 43-action v1 space (`Player::action` returns a v1 index), and the
+générale only exists in the v2 schema (`bid_schema`). Humans can announce it through
+the session, which bids in v2; bots then play the deal normally. IS-DD values a
+générale world with its own objective (`generale::generale_root_scores`: does the
+declarer take every trick alone?) instead of DD card points, which cannot tell a
+partner's trick from the declarer's. A bot that announces the générale needs a bidder
+that decides in v2 and an evaluation threshold (for instance the share of sampled
+worlds where `generale::declarer_takes_all` holds); neither exists yet.
+
 ## Paired arena
 
 `arena paired <a> <b> --profile P --deals N` ([arena.rs](../colver-core/src/arena.rs))
 plays the **same deals** twice, each bot taking N-S once, under a rules profile
 (`Ruleset::for_evaluation`: house profiles are accepted there, never in a session; they
-are played without announcements, all-trump/no-trump or générale, which the engine does
-not play yet). Every player receives `agent::masked_view` only, at decisions and
+are played without announcements or all-trump/no-trump, which the engine does not play
+yet, and without générale, which bots never announce: see below). Every player receives `agent::masked_view` only, at decisions and
 observations alike; every action is checked against the engine's legal mask, and an
 illegal action, an error or a panic is counted as a fault and replaced by the first legal
 action. Deals and player seeds depend on the seed and the deal index only, so a run

@@ -720,6 +720,30 @@ pub fn deal_score_delta_with_belote(state: &GameState, ns_card_pts: i16, belote:
     s.credited[0] - s.credited[1]
 }
 
+/// Écart de score N-S − E-O d'une générale (GEN-03), réussie ou chutée : ce que
+/// rend une recherche booléenne (`generale::generale_root_scores`) ramené au barème
+/// du profil de l'état. Les points de plis n'y comptent pas, hors ceux de la défense
+/// sur une générale réussie, qui sont nuls (le déclarant a tous les plis).
+///
+/// # Panics
+/// Si l'état ne joue pas une générale, ou si son profil ne la marque pas.
+pub fn generale_score_delta_with_belote(state: &GameState, made: bool, belote: [i16; 2]) -> i16 {
+    assert!(state.contract.is_generale(), "l'état joue une générale");
+    let taker = state.contract.team as usize;
+    let mut trick_points = [0i16; 2];
+    trick_points[if made { taker } else { 1 - taker }] = TOTAL_PTS;
+    let outcome = DealOutcome {
+        contract: ScoredContract::from_state(state),
+        trick_points,
+        sweep: if made { Sweep::Player(state.last_bidder) } else { Sweep::None },
+        belote,
+        announcements: [0, 0],
+    };
+    let s = score_for_state(state, &outcome);
+    debug_assert_eq!(s.made, made);
+    s.credited[0] - s.credited[1]
+}
+
 /// Le contrat est-il tenu, pour un total N-S en points cartes donné ?
 ///
 /// C'est le seul prédicat qui sépare les deux régimes du barème, donc **le seul
