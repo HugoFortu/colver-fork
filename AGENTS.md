@@ -59,16 +59,16 @@ préfixer par `PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
 |---|---|---|
 | Vérifier le workspace | `cargo check --workspace` | identique à la CI |
 | Tests du moteur | `cargo test -p colver-core` | ~4 min, corpus compris ; baseline dans `docs/journal-technique.md` |
-| Recherche sous tes règles | `cargo test -p colver-core --test house_search` | ~3 s ; 10 000 donnes `house_coinche` sans coup illégal (joueurs de règles, solveur, IS-DD), mondes compatibles avec la sous-coupe obligatoire |
-| Arène appariée | `cargo run -p colver-core --bin arena --release -- paired house_coinche_p0 house_coinche_fallback --profile house_coinche --deals 1000` | ~2 min sur 12 fils ; mesure, pas un test : à consigner dans `docs/measurements/index.jsonl` |
+| Recherche sous tes règles | `cargo test -p colver-core --test house_search` | ~3 s ; joueurs, solveur et IS-DD sans coup illégal sous tes règles |
+| Arène appariée | `cargo run -p colver-core --bin arena --release -- paired house_coinche_p0 house_coinche_fallback --profile house_coinche --deals 1000` | ~2 min ; mesure, pas un test : à consigner dans `docs/measurements/index.jsonl` |
 | Fixtures de score | `cargo test -p colver-core --test score_fixtures` | < 1 s ; S01–S25 lues dans `house-rules.md`, chacune `#[ignore]` jusqu'à son ticket ; `-- --ignored` montre l'écart restant |
 | Test ciblé | `cargo test -p colver-core <filtre>` | à préférer pendant le développement |
-| Tests de la session | `cargo test -p colver-session` | ~20 s ; schéma JSON, conversion, match validé, vues et événements, snapshot et rejeu, bots (feature `bots`, par défaut), fuzzing |
+| Tests de la session | `cargo test -p colver-session` | ~20 s |
 | Corpus `upstream_legacy` | `cargo test -p colver-core --test legacy_corpus` | ~5 s ; 1 000 donnes aléatoires, 300 heuristiques, 12 solveur DD |
 | Régénérer le corpus | `COLVER_REGEN_LEGACY_CORPUS=1 cargo test -p colver-core --test legacy_corpus` | **seulement** si le changement sous `upstream_legacy` est voulu et justifié |
 | Benchmark | `cargo run -p colver-core --bin bench --release` | à lancer si `GameState`, `play` ou `search` change |
 | Bindings Python | `python3.13 -m venv .venv && .venv/bin/pip install -e .` | via Maturin ; Python ≥ 3.10 |
-| Tests Python de la session | `.venv/bin/pip install -e . pytest && .venv/bin/python -m pytest tests/test_session.py` | ~5 s ; liaison `colver.session` (SES-06), dont un test de concurrence qui exige une roue release |
+| Tests Python de la session | `.venv/bin/pip install -e . pytest && .venv/bin/python -m pytest tests/test_session.py` | ~5 s ; le test de concurrence exige une roue release |
 | À éviter | `cargo build -p colver-py` | échoue à l'édition de liens sur macOS ; passer par Maturin |
 
 Ne jamais annoncer un test comme réussi sans l'avoir exécuté. Si une commande ne peut pas tourner,
@@ -78,12 +78,12 @@ le dire et donner la sortie.
 
 | Zone | Contenu |
 |---|---|
-| `colver-core/src/engine/` | cartes (bitset 32 bits), état, enchères, légalité, plis, score (`scoring.rs` : politiques de score, `DealOutcome` → `ScoreBreakdown`), CFN, profils de règles (`ruleset.rs` : `Ruleset`, empreinte, identifiant d'un octet dans `GameState`) |
+| `colver-core/src/engine/` | cartes (bitset 32 bits), état, enchères, légalité, plis, score (`scoring.rs`), CFN, profils de règles (`ruleset.rs`) |
 | `colver-core/src/search/` | solveur DD, déterminisation, IS-DD, IS-MCTS |
-| `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs`, `arena.rs` | `Player`, `AgentSpec` (TOML, profils déclarés), position masquée, boucle de match, sources de mondes, arène appariée par profil |
-| `colver-session/` | contrat de session : `Match` validé, vues filtrées, événements, snapshot et rejeu, bots (`Bot`), types lisibles, erreurs stables, conversion vers les indices du moteur ; exemples JSON de référence dans `schema/` |
+| `colver-core/src/agent/`, `game_loop.rs`, `worlds.rs`, `arena.rs` | `Player`, `AgentSpec` (TOML), boucle de match, sources de mondes, arène |
+| `colver-session/` | contrat de session avec le backend ; schéma JSON et exemples de référence dans `schema/` |
 | `colver-core/src/{bid,dmc,belief,playgen}/` | observations, réseaux, inférence CPU, entraînement (feature `dmc_train`) |
-| `colver-py/`, `python/colver/` | bindings PyO3 et paquet Python ; `colver.session` expose le contrat de session (`colver-py/src/session.rs`, tests `tests/test_session.py`) |
+| `colver-py/`, `python/colver/` | bindings PyO3 et paquet Python, dont `colver.session` |
 | `colver-wasm/` | binding navigateur |
 | `arena/` | specs TOML de bots et arène |
 | `docs/` | règles, audit, analyses, recherche |
