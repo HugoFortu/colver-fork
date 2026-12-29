@@ -149,6 +149,8 @@ dans la branche du ticket suivant.
 - Tests locaux : moteur 523 réussis / 0 échec / 53 ignorés (corpus compris ; plus aucune
   fixture S01–S25 ignorée), session 80, vérifications de la CI (`--workspace`, et les deux
   `--no-default-features`) sans erreur.
+- PR #38 : CI verte au premier passage (« Rust — check & tests » 11 min 39 s, « La roue se
+  construit » 48 s), fusionnée le 29/12/2026 (b37b2d8).
 
 ### CLA-03 · Bots classique
 - Branche `feat/classic-bots`, partie de CLA-02 (PR #38) avant sa fusion.
@@ -162,4 +164,5 @@ dans la branche du ticket suivant.
   passées, l'heuristique de prise est prudente et son seuil n'est pas réglé (à signaler).
 - Tests locaux : moteur 528 réussis / 0 échec / 53 ignorés (corpus compris), session 80,
   vérifications de la CI sans erreur. Benchmark sans régression.
-
+- Rebasée sur `master` après la fusion de #38, sans conflit. Le code mesuré (3a76e8c) est
+  identique, à l'arbre près, au commit rebasé 9e15daf : la mesure porte désormais ce sha.
