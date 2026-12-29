@@ -243,13 +243,7 @@ fn finalize_contract(state: &mut GameState) {
         coinche: state.coinche_state,
     };
     state.phase = Phase::Playing;
-    // First player to lead is the one after the dealer — sauf en générale, où le
-    // déclarant entame (ARB-07).
-    state.trick_lead = if state.contract.is_generale() {
-        state.last_bidder
-    } else {
-        (state.dealer + 1) % 4
-    };
+    state.trick_lead = state.first_trick_leader();
     state.current_player = state.trick_lead;
     state.trick_count = 0;
     state.current_trick = [EMPTY; 4];

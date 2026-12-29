@@ -267,6 +267,17 @@ impl GameState {
         player ^ 2
     }
 
+    /// Meneur du premier pli : le joueur après le donneur, sauf en générale, où le
+    /// déclarant entame (ARB-07). Ne se lit qu'une fois le contrat fixé.
+    #[inline]
+    pub fn first_trick_leader(&self) -> u8 {
+        if self.contract.is_generale() {
+            self.last_bidder
+        } else {
+            (self.dealer + 1) % 4
+        }
+    }
+
     /// Gagnant du pli `i` (0 à 7), ou `None` s'il n'est pas encore terminé.
     #[inline]
     pub fn trick_winner_at(&self, i: usize) -> Option<u8> {

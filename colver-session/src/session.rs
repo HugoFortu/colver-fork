@@ -509,6 +509,35 @@ pub(crate) mod tests {
         assert!(!result.voided);
     }
 
+    /// En générale, le déclarant entame (ARB-07) : les plis terminés de la vue et de
+    /// l'événement partent de lui, et chaque gagnant est celui du moteur.
+    #[test]
+    fn completed_tricks_start_from_the_generale_declarer() {
+        use crate::types::Trump;
+        let mut m = house_coinche(4);
+        // Le premier à parler passe : le déclarant n'est pas celui qui entame d'habitude.
+        let first = m.current_player().unwrap();
+        m.apply_action(first, Action::Pass, m.revision()).unwrap();
+        let declarer = m.current_player().unwrap();
+        assert_ne!(declarer.index(), (m.state.dealer + 1) % 4);
+        m.apply_action(declarer, generale(Trump::Hearts), m.revision()).unwrap();
+        let mut trick_won = None;
+        while trick_won.is_none() {
+            let seat = m.current_player().unwrap();
+            let action = m.legal_actions(seat)[0];
+            let t = m.apply_action(seat, action, m.revision()).unwrap();
+            trick_won = t.events.into_iter().find_map(|e| match e.event {
+                Event::TrickWon { trick, .. } => Some(trick),
+                _ => None,
+            });
+        }
+        let trick = trick_won.unwrap();
+        assert_eq!(trick.leader, declarer);
+        assert_eq!(trick.cards[0].seat, declarer);
+        assert_eq!(trick.winner.map(|w| w.index()), m.state.trick_winner_at(0));
+        assert_eq!(m.observe(declarer).last_trick, Some(trick));
+    }
+
     /// Sous `upstream_legacy`, la générale reste refusée.
     #[test]
     fn generale_is_refused_under_upstream_legacy() {

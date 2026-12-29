@@ -205,17 +205,17 @@ pub(crate) fn current_trick(state: &GameState) -> Option<TrickView> {
     })
 }
 
-/// Plis terminés de la donne, avec meneur et gagnant (recalculés : le moteur ne
-/// garde que les cartes).
+/// Plis terminés de la donne, avec meneur et gagnant : le premier meneur et les
+/// gagnants sont ceux du moteur (en générale, le déclarant entame).
 pub(crate) fn completed_tricks(state: &GameState) -> Vec<TrickView> {
     if state.contract.value == 0 {
         return Vec::new();
     }
     let n = (state.tricks_won[0] + state.tricks_won[1]).min(8) as usize;
-    let mut leader = (state.dealer + 1) % 4;
+    let mut leader = state.first_trick_leader();
     let mut tricks = Vec::with_capacity(n);
-    for cards in state.trick_history.iter().take(n) {
-        let winner = trick_winner(cards, leader, &state.contract);
+    for (i, cards) in state.trick_history.iter().take(n).enumerate() {
+        let winner = state.trick_winner_at(i).unwrap_or_else(|| trick_winner(cards, leader, &state.contract));
         tricks.push(TrickView {
             leader: seat(leader),
             cards: trick_cards(cards, leader),
