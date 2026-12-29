@@ -178,8 +178,9 @@ Les annonces (suites, carrés) ne sont pas des enchères.
 `GameState::legal_actions` et `GameState::step` restent au schéma v1 : ils ne proposent ni la
 générale ni les enchères TA/SA.
 
-Les bots du moteur ne savent pas encore enchérir face à une enchère TA/SA ni jouer un contrat TA/SA
-(TRU-05, TRU-06) : dans ces positions, `Bot::decide` passe en enchères et joue sa première carte
+Les bots du moteur ne savent pas encore enchérir face à une enchère TA/SA (TRU-06), et leur joueur
+heuristique de secours ne sait pas jouer un contrat TA/SA (le solveur et l'IS-DD le savent depuis
+TRU-05) : dans ces positions, `Bot::decide` passe en enchères et joue sa première carte
 légale, avec la source `first_legal` et la raison `no_primary`.
 
 **Coût** (`cargo run -p colver-core --bin bench --release`, Apple Silicon, 28 décembre 2026,

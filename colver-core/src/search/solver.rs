@@ -1205,6 +1205,11 @@ fn alphabeta(
 // tie is {7,8}, whose strengths are 0 and 1 — adjacent, so nothing can ever lie between
 // them and the "is anything outstanding in between" test is vacuously false. The whole
 // trump reduction is therefore: if the trump 7 and trump 8 are both legal, drop the 7.
+//
+// TRU-05: all-trump gives every suit the trump order and ALL_TRUMP_POINTS =
+// [0,0,9,14,1,3,5,6] — again only {7,8} tie, so every suit takes the trump rule. No-trump has
+// the plain order and NO_TRUMP_POINTS = [0,0,0,2,3,4,10,19], whose only ties are the same
+// {7,8,9} as PLAIN_POINTS, so every suit takes the plain rule.
 
 /// `reduce_plain_equiv` as a lookup. Indexed by `[legal & 0b111][the 8 is outstanding]`,
 /// yielding the low-rank bits to clear.
@@ -1244,7 +1249,11 @@ pub fn reduce_equivalent(legal: CardSet, state: &GameState) -> CardSet {
 
         let outstanding_suit = ((outstanding >> shift) & 0xFF) as u8;
 
-        if suit_idx == trump {
+        // Tout-atout (TRU-05) : chaque couleur a l'ordre et les valeurs de l'atout
+        // (`ALL_TRUMP_POINTS` = [0,0,9,14,1,3,5,6], seule égalité {7,8}, adjacents). Le
+        // sans-atout (`NO_TRUMP_POINTS` = [0,0,0,2,3,4,10,19]) a l'ordre ordinaire et les
+        // mêmes égalités {7,8,9} que `PLAIN_POINTS` : la règle ordinaire vaut pour lui.
+        if suit_idx == trump || trump == TRUMP_ALL {
             result = reduce_trump_equiv(result, legal_suit, outstanding_suit, shift);
         } else {
             result = reduce_plain_equiv(result, legal_suit, outstanding_suit, shift);
@@ -1266,13 +1275,15 @@ fn reduce_plain_equiv(
     result & !((drop as u32) << shift)
 }
 
-/// The original loop, kept as the reference the table is proved against.
+/// The original loop, kept as the reference the table is proved against. `points` is the
+/// point table of a suit in plain order (`PLAIN_POINTS`, or `NO_TRUMP_POINTS` since TRU-05).
 #[cfg(test)]
 fn reduce_plain_equiv_reference(
     mut result: CardSet,
     legal_bits: u8,
     outstanding_bits: u8,
     shift: u8,
+    points: &[u8; 8],
 ) -> CardSet {
     let mut prev_rank: i8 = -1;
     let mut prev_pts: u8 = 0;
@@ -1282,7 +1293,7 @@ fn reduce_plain_equiv_reference(
         let rank = bits.trailing_zeros() as u8;
         bits &= bits - 1;
 
-        let pts = PLAIN_POINTS[rank as usize];
+        let pts = points[rank as usize];
 
         if prev_rank >= 0 {
             let between_mask = between_bits(prev_rank as u8, rank);
@@ -1318,13 +1329,15 @@ fn reduce_trump_equiv(
     }
 }
 
-/// The original loop, kept as the reference the rule above is proved against.
+/// The original loop, kept as the reference the rule above is proved against. `points` is the
+/// point table of a suit in trump order (`TRUMP_POINTS`, or `ALL_TRUMP_POINTS` since TRU-05).
 #[cfg(test)]
 fn reduce_trump_equiv_reference(
     mut result: CardSet,
     legal_bits: u8,
     outstanding_bits: u8,
     shift: u8,
+    points: &[u8; 8],
 ) -> CardSet {
     let mut cards: [(u8, u8, u8); 8] = [(0, 0, 0); 8]; // (strength, rank, points)
     let mut count = 0;
@@ -1334,7 +1347,7 @@ fn reduce_trump_equiv_reference(
         let rank = bits.trailing_zeros() as u8;
         bits &= bits - 1;
         let strength = TRUMP_STRENGTH[rank as usize];
-        let pts = TRUMP_POINTS[rank as usize];
+        let pts = points[rank as usize];
         cards[count] = (strength, rank, pts);
         count += 1;
     }
@@ -2040,7 +2053,7 @@ mod tests {
                     let base = (legal as u32) << shift;
                     let got = reduce_plain_equiv(base, legal as u8, outstanding as u8, shift);
                     let want =
-                        reduce_plain_equiv_reference(base, legal as u8, outstanding as u8, shift);
+                        reduce_plain_equiv_reference(base, legal as u8, outstanding as u8, shift, &PLAIN_POINTS);
                     assert_eq!(
                         got, want,
                         "plain shift={shift} legal={legal:08b} outstanding={outstanding:08b}"
@@ -2060,10 +2073,34 @@ mod tests {
                     let base = (legal as u32) << shift;
                     let got = reduce_trump_equiv(base, legal as u8, outstanding as u8, shift);
                     let want =
-                        reduce_trump_equiv_reference(base, legal as u8, outstanding as u8, shift);
+                        reduce_trump_equiv_reference(base, legal as u8, outstanding as u8, shift, &TRUMP_POINTS);
                     assert_eq!(
                         got, want,
                         "trump shift={shift} legal={legal:08b} outstanding={outstanding:08b}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// TRU-05 : les mêmes réductions valent en sans-atout (ordre ordinaire, `NO_TRUMP_POINTS`)
+    /// et en tout-atout (ordre de l'atout, `ALL_TRUMP_POINTS`), sur toutes les entrées.
+    #[test]
+    fn equivalence_rules_hold_for_all_trump_and_no_trump_tables() {
+        for &shift in &SUIT_SHIFT {
+            for legal in 0u16..256 {
+                for outstanding in 0u16..256 {
+                    let (l, o) = (legal as u8, outstanding as u8);
+                    let base = (legal as u32) << shift;
+                    assert_eq!(
+                        reduce_plain_equiv(base, l, o, shift),
+                        reduce_plain_equiv_reference(base, l, o, shift, &NO_TRUMP_POINTS),
+                        "SA shift={shift} legal={legal:08b} outstanding={outstanding:08b}"
+                    );
+                    assert_eq!(
+                        reduce_trump_equiv(base, l, o, shift),
+                        reduce_trump_equiv_reference(base, l, o, shift, &ALL_TRUMP_POINTS),
+                        "TA shift={shift} legal={legal:08b} outstanding={outstanding:08b}"
                     );
                 }
             }
@@ -2426,5 +2463,65 @@ mod tests {
         }
         // La légalité de tes règles change bien la valeur de certaines fins de donne.
         assert!(differs > 5, "trop peu de positions où le profil compte : {differs}");
+    }
+    // ── TRU-05 : le solveur en tout-atout et sans-atout ──
+
+    /// Fin de donne aléatoire : `cards_left` cartes encore en main (plis entamés compris),
+    /// atout `trump`, sous `house_coinche`.
+    fn random_endgame(next: &mut impl FnMut() -> usize, trump: u8, cards_left: usize) -> GameState {
+        let mut deck: Vec<Card> = (0..32).collect();
+        for k in (1..32).rev() {
+            deck.swap(k, next() % (k + 1));
+        }
+        let hands: [CardSet; 4] =
+            core::array::from_fn(|p| deck[p * 8..p * 8 + 8].iter().fold(0, |a, &c| a | card_to_bit(c)));
+        let mut state = GameState::setup_dd((next() % 4) as u8, hands, trump);
+        state.ruleset = house_coinche();
+        for _ in 0..32 - cards_left {
+            let legal = play::legal_plays(&state);
+            let mut m = legal;
+            for _ in 0..next() % legal.count_ones() as usize {
+                m &= m - 1;
+            }
+            play::apply_play(&mut state, m.trailing_zeros() as Card);
+        }
+        state
+    }
+
+    /// Acceptation de TRU-05 : en TA et en SA, `solve`, `solve_reuse_tt`, chaque carte de
+    /// `solve_with_scores` et `solve_best_card` égalent la force brute sur de petites fins
+    /// de donne (8 à 12 cartes).
+    #[test]
+    fn solver_matches_brute_force_in_all_trump_and_no_trump() {
+        let mut seed = 0x7A05_0001u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut tt = new_tt_buffer();
+        for i in 0..800 {
+            let trump = if i % 2 == 0 { TRUMP_ALL } else { TRUMP_NONE };
+            let cards_left = 8 + next() % 5;
+            let state = random_endgame(&mut next, trump, cards_left);
+            let expected = brute_force(&state);
+            assert_eq!(solve(&state)[0] as i16, expected, "solve, atout {trump}");
+            assert_eq!(solve_reuse_tt(&state, &mut tt)[0] as i16, expected, "solve_reuse_tt, atout {trump}");
+            let legal = play::legal_plays(&state);
+            let scores = solve_with_scores(&state, Some(&mut tt));
+            assert_eq!(scores.count, legal.count_ones() as usize);
+            let mut best = None;
+            for &(card, value) in &scores.scores[..scores.count] {
+                let mut child = state;
+                play::apply_play(&mut child, card);
+                assert_eq!(value, brute_force(&child), "carte {card}, atout {trump}");
+                best = Some(best.map_or(value, |b: i16| if state.current_player % 2 == 0 { b.max(value) } else { b.min(value) }));
+            }
+            assert_eq!(best, Some(expected));
+            let card = solve_best_card(&state);
+            assert_ne!(legal & card_to_bit(card), 0);
+            let mut child = state;
+            play::apply_play(&mut child, card);
+            assert_eq!(brute_force(&child), expected, "solve_best_card, atout {trump}");
+        }
     }
 }
