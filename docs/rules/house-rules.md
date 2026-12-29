@@ -47,6 +47,7 @@ maison), cahier §4.2 (options d'interface : cible, suites/carrés, TA/SA, gén�
 de générale en classique ; cibles « 1000 par défaut, 501/701/1500/2000 disponibles », lue comme une liste fermée malgré le « notamment » du §1). En classique, avec ou sans annonces sont deux profils distincts plutôt
 qu'une option. ⚠ Générale en contrée : le §1 la liste parmi les contrats et ARB-06 lui donne une
 prime, sans dire si elle est désactivable ; retenue comme option activée par défaut, comme en coinche.
+Son score en contrée est fixé par ARB-16.
 
 ## 2. Distribution et valeur
 
@@ -170,7 +171,7 @@ Tests complémentaires : annonces tierces de même force dans chaque équipe san
 
 ## 9. Arbitrages
 
-Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directement par le propriétaire ; ARB-14 et ARB-15 ont été ajoutés par la politique de repli (ANN-02, ANN-03). ARB-01 à ARB-09 ont été résolus le 21 décembre 2026 par la politique de repli du §1.1 : chaque ligne indique la source retenue. Ils restent révisables par le propriétaire ; les lignes marquées ⚠ sont celles où le choix est le moins appuyé ou s'écarte d'une source.
+Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directement par le propriétaire ; ARB-14 à ARB-16 ont été ajoutés par la politique de repli (ANN-02, ANN-03, CON-01). ARB-01 à ARB-09 ont été résolus le 21 décembre 2026 par la politique de repli du §1.1 : chaque ligne indique la source retenue. Ils restent révisables par le propriétaire ; les lignes marquées ⚠ sont celles où le choix est le moins appuyé ou s'écarte d'une source.
 
 | ID | Décision | Source |
 |---|---|---|
@@ -189,6 +190,7 @@ Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directem
 | ARB-13 | Fork assumé : `master` est la ligne principale du fork et conserve l'historique upstream ; travail sur branches thématiques fusionnées par PR ; correctifs upstream repris au cas par cas. | Propriétaire |
 | ARB-14 | Entre deux carrés de même valeur, le plus fort est celui du rang le plus haut dans l'ordre hors atout A > 10 > R > D > V > 9 : à l'atout couleur et en TA, A > 10 > R > D (les carrés à 100) ; en SA, R > D > V > 9. | Politique de repli, niveau 1 (cohérence) : le §5 écrit « carré A > 10 > R > D », qui est l'ordre hors atout du §2, et le §2 donne ce même ordre au SA. Aucune source de `docs/rules-survey/` ne traite l'ordre des carrés à 100 en SA. Ajouté par ANN-02 le 29/12/2026. |
 | ARB-15 | La « nature » déclarée au premier pli (ARB-03) est la seule catégorie de l'annonce : tierce, cinquante, cent (suite de 5 à 8 cartes) ou carré. Ni la hauteur, ni la couleur, ni le rang du carré ne sont dits avant la résolution. Ne rien annoncer et renoncer se disent de la même façon : « pas d'annonce ». | Politique de repli, niveau 2 (règle la plus commune) : FFB coinche §8.2, « chacun des joueurs annonce simplement la nature de son ou ses annonce(s) », reprise par la plupart des sources (`docs/rules-survey/matrices/encheres.md` §12c). « Pas d'annonce » commun aux deux cas : renoncer à une annonce ne doit rien apprendre aux autres joueurs (§5, pas de comparaison des annonces secrètes). |
+| ARB-16 | Contrée, générale annoncée : réussie si le déclarant fait seul les huit plis (ARB-07), elle marque T = 502 + B_T (points de plis avec le dernier pli à 350, sans ajouter C), D = B_D ; chutée, T = B_T et D = 162 + B_D. Jamais contrée (ARB-10), donc M = 1. Capot annoncé (C = 260) : formules d'ARB-06 telles quelles, le dernier pli à 100 (252) en réussite. | Politique de repli, niveau 1 (cohérence) : formules d'ARB-06 avec M = 1, critère d'ARB-07, ARB-10. Niveau 3 (Belote.com) pour la valeur de la générale et la prime : « 260 (capot), 500 (générale) », « pour une générale, le dernier pli rapporte 350 points » (`docs/rules-survey/matrices/encheres.md`). |
 
 ### 9.1 Fixtures complémentaires issues de ces arbitrages
 
