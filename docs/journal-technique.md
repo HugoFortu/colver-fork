@@ -387,3 +387,21 @@ Les autres historiques ont leur propre fichier :
   - le format binaire `COLVGM02` (`game_replay`) n'a toujours ni profil ni annonces ;
   - l'écriture v1 d'une position tout-atout ou sans-atout panique encore, comme avant : la v2 la remplace.
 
+### ML-01 · Décision sur le pipeline d'entraînement
+- **Décision** (`docs/ml-01-decision.md`) :
+  - renforcement DMC pour le jeu de la carte, avec une amorce supervisée sur l'IS-DD ;
+  - apprenant PyTorch sur le GPU Apple, acteurs = le moteur Rust avec `dmc_net.rs` sur CPU ;
+  - sur le Mac, la nuit, 3 h au plus, sous le harnais.
+- **Outillage hors du moteur** : `training/`, environnement `.venv-train` (PyTorch 2.16.0, NumPy 2.6.0, versions figées dans `training/requirements.txt`). Aucune dépendance Rust ajoutée, rien de changé dans la bibliothèque `colver-core`.
+- **Deux binaires** :
+  - `dmc_throughput` : débit des acteurs ;
+  - `dmc_forward` : passe avant du moteur sur des observations lues dans un fichier, qui sert à vérifier les exports.
+- **Export PyTorch → moteur** : format brut f32 de `DmcNet::from_floats`, poids dans l'ordre (sortie, entrée) de PyTorch. Le commentaire de `dmc_net.rs` dit « in_dim × H », mais `linear_impl` lit bien `w[i * in_dim + k]`. Écart mesuré : 4·10⁻⁶ au plus.
+- **Garde-fous** (`training/nightly/`) :
+  - état thermique lu par `NSProcessInfo.thermalState`, via ctypes et le runtime Objective-C : ni `sudo` ni dépendance ;
+  - mémoire par `kern.memorystatus_level`, alimentation par `pmset -g batt` ;
+  - réseau refusé par `sandbox-exec`, en IP entrante et sortante : vérifié par une connexion qui échoue alors que MPS fonctionne ;
+  - pause par SIGSTOP et SIGCONT du groupe de processus.
+- **Mesure** consignée (`ml01_throughput`) : avec les acteurs et l'apprenant ensemble, en cachée 1024, 17 700 décisions/s côté acteurs et 228 000 échantillons/s côté apprenant. Les acteurs sont le goulot : environ 190 millions de décisions par nuit de 3 h.
+- **Baseline** inchangée : la bibliothèque n'a pas changé. Les trois vérifications de la CI passent sans erreur.
+
