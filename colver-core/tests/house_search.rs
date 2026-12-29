@@ -104,6 +104,43 @@ fn an_isdd_player_plays_legally_under_house_rules() {
     }
 }
 
+/// TRU-05 : un joueur IS-DD complet joue légalement des contrats TA et SA à chaque siège, et
+/// la donne garde ses 162 points. Les deux premiers plis sont joués au hasard (les joueurs
+/// heuristiques ne connaissent pas encore TA/SA, et une résolution complète est lente en
+/// debug).
+#[test]
+fn an_isdd_player_plays_all_trump_and_no_trump_deals() {
+    use colver_core::state::{TRUMP_ALL, TRUMP_NONE};
+    let mut rng = StdRng::seed_from_u64(0x5EA4C_0005);
+    for deal in 0..40u64 {
+        let mut state = house_deal(&mut rng);
+        state.contract.trump = if deal % 2 == 0 { TRUMP_ALL } else { TRUMP_NONE };
+        let config = || IsDdConfig { determinizations: 4, ..IsDdConfig::default() };
+        let mut players: Vec<IsDdPlayer> =
+            (0..4).map(|seat| IsDdPlayer::new(config(), seat, deal * 4 + u64::from(seat))).collect();
+        for p in &mut players {
+            p.init_deal(&state);
+        }
+        let ctx = MatchContext::new(state.dealer);
+        while state.phase == Phase::Playing {
+            let seat = state.current_player as usize;
+            let legal = legal_plays(&state);
+            let card = if tricks_done(&state) >= 2 {
+                players[seat].decide(&state, &ctx).expect("IS-DD").action
+            } else {
+                select_nth_card(legal, rng.gen_range(0..legal.count_ones()))
+            };
+            assert_ne!(legal & card_to_bit(card), 0, "donne {deal} : coup illégal d'IS-DD");
+            for p in &mut players {
+                p.observe(&state, seat as u8, card);
+            }
+            apply_play(&mut state, card);
+        }
+        let total = u16::from(state.points[0]) + u16::from(state.points[1]);
+        assert!(total == 162 || total == 252, "donne {deal} : {total}");
+    }
+}
+
 /// Un monde est compatible avec l'historique si, en rendant à chacun les cartes qu'il a jouées
 /// depuis le début, chaque coup joué était légal.
 fn compatible(start: &GameState, history: &[(u8, Card)], world: &[CardSet; 4]) -> bool {

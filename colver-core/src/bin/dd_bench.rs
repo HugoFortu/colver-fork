@@ -3,9 +3,17 @@ use colver_core::state::GameState;
 use rand::SeedableRng;
 use std::time::Instant;
 
+/// Usage : `dd_bench [donnes] [modes]`. Avec `modes`, chaque donne est aussi résolue à
+/// tout-atout et sans-atout (TRU-05), et les temps sont donnés par mode.
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let num_deals: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1000);
+    let all_modes = args.get(2).map(String::as_str) == Some("modes");
+    let modes: &[u8] = if all_modes { &[0, 1, 2, 3, 4, 5] } else { &[0, 1, 2, 3] };
+    let mut mode_times_ms: Vec<Vec<f64>> = vec![Vec::new(); 6];
+    // Nœuds visités par mode, exacts avec la feature `solver_stats` (sinon 0).
+    let mut mode_nodes = [0u64; 6];
+    solver::take_nodes();
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(12345);
 
@@ -16,8 +24,8 @@ fn main() {
     let mut total_solves = 0u64;
     let mut total_check_ok = 0u64;
     let mut total_check_fail = 0u64;
-    let mut capot_count = [0u64; 4]; // per suit
-    let mut ns_points_sum = [0u64; 4]; // per suit
+    let mut capot_count = [0u64; 6]; // per suit (then TA, SA)
+    let mut ns_points_sum = [0u64; 6]; // per suit (then TA, SA)
     let mut solve_times_ms = Vec::new();
 
     let start = Instant::now();
@@ -26,10 +34,15 @@ fn main() {
         let state = GameState::deal_random(0, &mut rng);
         let hands = state.hands;
 
-        for trump in 0..4u8 {
+        for &trump in modes {
             let t0 = Instant::now();
             let result = solver::solve_for_trump(hands, 0, trump);
-            solve_times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            mode_times_ms[trump as usize].push(ms);
+            mode_nodes[trump as usize] += solver::take_nodes();
+            if trump < 4 {
+                solve_times_ms.push(ms);
+            }
 
             let total = result[0] as u16 + result[1] as u16;
 
@@ -82,10 +95,10 @@ fn main() {
         println!("  FAILURES: {} !!!", total_check_fail);
     }
 
-    let suit_names = ["Spades", "Hearts", "Diamonds", "Clubs"];
+    let suit_names = ["Spades", "Hearts", "Diamonds", "Clubs", "AllTrump", "NoTrump"];
     println!();
     println!("  Per-suit avg NS points:");
-    for s in 0..4 {
+    for s in modes.iter().map(|&m| m as usize) {
         let avg = ns_points_sum[s] as f64 / num_deals as f64;
         let capot_pct = capot_count[s] as f64 / num_deals as f64 * 100.0;
         println!(
@@ -116,5 +129,33 @@ fn main() {
             top10_sum,
             top10_sum / sum * 100.0
         );
+    }
+
+    if all_modes && solver::stats_enabled() {
+        println!();
+        println!("  Nodes per solve (solver_stats):");
+        let colour = mode_nodes[..4].iter().sum::<u64>() as f64 / (4 * num_deals) as f64;
+        println!("    {:>8}: {:.0}", "colour", colour);
+        for (name, m) in [("AllTrump", 4), ("NoTrump", 5)] {
+            let n = mode_nodes[m] as f64 / num_deals as f64;
+            println!("    {:>8}: {:.0}  ({:.2}× colour)", name, n, n / colour);
+        }
+    }
+    if all_modes {
+        println!();
+        println!("  Solve time per mode (mean / median / P95 / max, ms):");
+        let mut colour: Vec<f64> = mode_times_ms[..4].concat();
+        let rows = [("colour", &mut colour)];
+        let mut ta = mode_times_ms[4].clone();
+        let mut sa = mode_times_ms[5].clone();
+        for (name, times) in rows.into_iter().chain([("AllTrump", &mut ta), ("NoTrump", &mut sa)]) {
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let n = times.len();
+            let mean = times.iter().sum::<f64>() / n as f64;
+            println!(
+                "    {:>8}: {:.2} / {:.2} / {:.2} / {:.2}",
+                name, mean, times[n / 2], times[19 * n / 20], times[n - 1]
+            );
+        }
     }
 }

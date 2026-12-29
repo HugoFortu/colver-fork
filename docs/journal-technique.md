@@ -13,7 +13,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 473 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-04 |
+| `cargo test -p colver-core` | 476 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-05 |
 | `cargo test -p colver-session` | 67 passés, 0 échec | TRU-04 |
 
 ## Évolution de la baseline de `colver-core`
@@ -39,6 +39,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-02 | 464 | 56 |
 | TRU-03 | 470 | 56 |
 | TRU-04 | 473 | 56 |
+| TRU-05 | 476 | 56 |
 
 ## Choix par ticket
 
@@ -199,3 +200,13 @@ Les autres historiques ont leur propre fichier :
 - Tests existants mis à jour (les miens, pas ceux d'upstream) : ouverture et après-capot de `generale_is_offered_only_when_the_profile_has_it`, `refused_bids_change_nothing`, l'oracle de `random_deals_with_the_v2_mask` et le test session `generale_is_offered_and_played_under_house_rules`. Ils supposaient TA/SA absents du masque.
 - CFN n'accepte toujours que `shdc` : écrire en CFN une position TA/SA panique (index hors bornes), comme avant ce ticket pour un contrat TA/SA construit à la main.
 - Benchmark mesuré en alternance avec TRU-03 (trois passes chacun) : rollouts inchangés (782–814 / 1232–1236 / 1291–1317 / 1115–1134 ns, contre 810–811 / 1240–1241 / 1291–1299 / 1113–1122). `legal_bid_mask` passe de 4,3–4,8 à 5,3–5,4 ns par appel, à cause de la boucle TA/SA ; `legal_bids` v1 est inchangé (3,2–3,6 ns).
+
+### TRU-05 · Solveur et recherche en TA/SA
+- Le solveur joue les coups par `apply_play` et `legal_plays`, déjà justes en TA/SA (TRU-01 à TRU-03). Les bornes d'élagage (162 points, dix de der, capot) ne dépendent pas du mode. Le seul défaut était la réduction des cartes équivalentes : en TA, elle appliquait la règle ordinaire (par exemple 9 et 8 fusionnés, alors que le 9 vaut 9 points en TA), ce qui faussait les valeurs. Désormais, en TA, chaque couleur prend la règle de l'atout (seule égalité {7, 8}, adjacents) ; en SA, la règle ordinaire (mêmes égalités {7, 8, 9} et même ordre). Les boucles de référence prennent maintenant la table de points en paramètre, et un test exhaustif (toutes les entrées) prouve les deux règles sur `ALL_TRUMP_POINTS` et `NO_TRUMP_POINTS`.
+- Acceptation : `solve`, `solve_reuse_tt`, chaque carte de `solve_with_scores` et `solve_best_card` égalent la force brute sur 800 fins de donne TA/SA de 8 à 12 cartes. Avant le correctif, le test échouait en TA (62 au lieu de 71).
+- Ordre des coups : en TA, juger le maître du pli à l'ordre de l'atout dans la couleur demandée a été essayé et mesuré, puis retiré : 485 064 nœuds par donne contre 479 821 sans (+1 %). L'ordre des coups ne change que la vitesse, jamais la valeur.
+- Symétries de couleurs : `suit_perm.rs` ne sert qu'à l'augmentation de données ML (observations d'enchères, playgen), pas à la recherche. Rien à changer pour TRU-05.
+- IS-DD à mondes uniformes (le bot P0 de tes règles) : mode-agnostique hors solveur, déterminisation et score. Test : 40 donnes TA/SA jouées par quatre joueurs IS-DD, sans coup illégal. La recherche de la générale (GEN-03) est conforme à la recherche simple en TA et en SA (test étendu aux trois modes).
+- Non couverts, car hors « solveur et recherche » : le joueur heuristique (`rule_player`), les politiques de rollout (`rollout.rs`) et les croyances (`card_beliefs`, `belief_state`), qui lisent `trump_suit()` ou `last_bid_suit` comme une couleur, ainsi que le plafond de TA dans `play_deduction`, qui ne sert qu'aux croyances. Le garde-fou TA/SA des bots de la session reste donc en place.
+- `dd_bench [donnes] modes` résout aussi chaque donne à TA et SA, et donne le nombre de nœuds par mode avec `--features solver_stats`. 300 donnes complètes : 406 137 nœuds à l'atout couleur, 485 064 en TA (×1,19), 920 759 en SA (×2,27) ; en temps moyen, 7,7 / 9,4 / 17,5 ms. Le SA coûte plus, faute de coupe qui force le jeu. Perte acceptée par le ticket.
+- Benchmark général inchangé (794 / 1213 / 1268 / 1113 ns par rollout) ; l'atout couleur garde exactement le même chemin dans le solveur.

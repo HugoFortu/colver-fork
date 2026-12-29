@@ -139,9 +139,10 @@ impl Tracked {
 
 /// Position que les joueurs du moteur ne savent pas encore lire : enchère la plus haute ou
 /// contrat à tout-atout ou sans-atout. Leurs enchérisseurs lisent `last_bid_suit` comme
-/// une couleur, et leur jeu de la carte suppose un atout couleur : TRU-05 (recherche) et
-/// TRU-06 (enchères) les y préparent. D'ici là, le bot passe ou joue sa première carte
-/// légale, sans les consulter.
+/// une couleur. En jeu, le solveur et l'IS-DD à mondes uniformes sont justes en TA/SA
+/// depuis TRU-05, mais pas le joueur heuristique de secours (`rule_player`), les rollouts
+/// ni les croyances, qui supposent un atout couleur. D'ici là (TRU-06 pour les enchères),
+/// le bot passe ou joue sa première carte légale, sans consulter ses joueurs.
 fn all_or_no_trump(state: &GameState) -> bool {
     match state.phase {
         CorePhase::Bidding => state.last_bid_value > 0 && state.last_bid_suit >= TRUMP_ALL,

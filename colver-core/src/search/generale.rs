@@ -222,13 +222,17 @@ mod tests {
             (seed >> 33) as usize
         };
         let (mut checked, mut made) = (0, 0);
-        for n in 0..400 {
+        // Atout couleur, tout-atout et sans-atout à tour de rôle (TRU-05).
+        let trumps = [0, crate::state::TRUMP_ALL, crate::state::TRUMP_NONE];
+        let mut made_by_mode = [0usize; 3];
+        for n in 0..900 {
             let mut deck: Vec<u8> = (0..32).collect();
             for k in (1..32).rev() {
                 deck.swap(k, next() % (k + 1));
             }
             let hands = core::array::from_fn(|p| deck[p * 8..p * 8 + 8].iter().fold(0u32, |a, &c| a | 1 << c));
             let mut state = generale_by_north(hands);
+            state.contract.trump = trumps[n % 3];
             let stop = 3 + n % 4; // 5 à 2 plis restants
             while (tricks_done(&state) as usize) < stop {
                 let legal = play::legal_plays(&state);
@@ -239,10 +243,12 @@ mod tests {
                 continue;
             }
             let value = wins_all_remaining(&state, N, &mut HashMap::new());
-            assert_eq!(value, plain(&state, N), "donne {n}");
+            assert_eq!(value, plain(&state, N), "donne {n}, atout {}", state.contract.trump);
             checked += 1;
             made += usize::from(value);
+            made_by_mode[n % 3] += usize::from(value);
         }
-        assert!(checked > 300 && made > 10 && made < checked, "{made} / {checked}");
+        assert!(checked > 700 && made < checked, "{made} / {checked}");
+        assert!(made_by_mode.iter().all(|&m| m > 5), "{made_by_mode:?}");
     }
 }

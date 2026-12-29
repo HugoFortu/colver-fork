@@ -63,7 +63,7 @@ relatives à `colver-core/src/`.
 | Donneur initial aléatoire, rotation y compris donne annulée | `game_loop::play_match` : `dealer = (dealer+1)%4` à chaque donne, annulées comprises ; donneur initial fourni par l'appelant | Conforme (le tirage initial revient à la session) |
 | Distribution 3 + 2 + 3 | mélange uniforme puis 8 cartes consécutives | Conforme en distribution (équivalent statistiquement). Seul l'affichage/animation est concerné. |
 | Valeurs et forces atout couleur et hors atout | `TRUMP_POINTS`, `PLAIN_POINTS`, `TRUMP_STRENGTH` (`engine/card.rs`) | Conforme |
-| TA (6/5/3/1/14/9/0/0) et SA (19/10/4/3/2/0/0/0), 152 + 10 | `enum ContractType { Color(Suit) }` à une seule variante ; `trump_suit()` fait `debug_assert!(trump < 4)` | **TRU-01** : `ContractType::{AllTrump, NoTrump}`, contrat codé `trump` = 4 (TA) ou 5 (SA), valeurs et gagnant du pli par mode. La légalité (TRU-02), les belotes (TRU-03) et les enchères (TRU-04 : masque v2 complet, surenchère au montant seul, contrat vu par la session) sont faites. Restent la recherche (TRU-05) et les heuristiques d'enchères (TRU-06) : d'ici là, les bots de la session passent face à une enchère TA/SA et jouent leur première carte légale en TA/SA |
+| TA (6/5/3/1/14/9/0/0) et SA (19/10/4/3/2/0/0/0), 152 + 10 | `enum ContractType { Color(Suit) }` à une seule variante ; `trump_suit()` fait `debug_assert!(trump < 4)` | **TRU-01** : `ContractType::{AllTrump, NoTrump}`, contrat codé `trump` = 4 (TA) ou 5 (SA), valeurs et gagnant du pli par mode. La légalité (TRU-02), les belotes (TRU-03) et les enchères (TRU-04 : masque v2 complet, surenchère au montant seul, contrat vu par la session) sont faites. Le solveur et l'IS-DD à mondes uniformes sont justes en TA/SA (TRU-05, vérifié contre la force brute). Restent les heuristiques d'enchères (TRU-06), ainsi que le joueur heuristique de secours, les rollouts et les croyances, qui supposent un atout couleur : d'ici là, les bots de la session passent face à une enchère TA/SA et jouent leur première carte légale en TA/SA |
 
 ### 2.2 Enchères (BID-01 à BID-11)
 
@@ -90,7 +90,7 @@ relatives à `colver-core/src/`.
 | Couleur demandée absente, adversaire maître : couper, surcouper, sinon **sous-couper obligatoirement** | « ne pisse pas » : si on ne peut pas surcouper, défausse permise à la place de la sous-coupe | **Écart** (ensemble légal plus petit chez toi) ; **fait par PLY-01** sous `LegalityPolicy::House` |
 | Couleur absente, partenaire maître : défausse libre ; **si on coupe, monter si possible** | n'importe quelle carte, y compris un atout inférieur alors qu'on pourrait monter | **Écart** (ensemble légal plus petit chez toi) ; **fait par PLY-01** sous `LegalityPolicy::House` |
 | Entame libre | identique | Conforme |
-| TA : fournir et monter dans la couleur demandée, partenaire compris | absent | **TRU-02** : `legal_plays_all_or_no_trump` ; déduction : vide de la couleur demandée seulement, le plafond de TA attend TRU-05 |
+| TA : fournir et monter dans la couleur demandée, partenaire compris | absent | **TRU-02** : `legal_plays_all_or_no_trump` ; déduction : vide de la couleur demandée seulement. Le plafond de TA (« rien de plus fort dans la couleur demandée ») ne sert qu'aux croyances, pas aux mondes uniformes de l'IS-DD : il attend que les croyances connaissent TA/SA |
 | SA : fournir sans obligation de monter | absent | **TRU-02** : fait ; une défausse marque le vide de la couleur demandée |
 | Action illégale refusée sans mutation | non vérifiée en release (§1.2) | Écart (couche session) |
 

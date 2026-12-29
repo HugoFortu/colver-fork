@@ -168,7 +168,10 @@ worlds where `generale::declarer_takes_all` holds); neither exists yet.
 position whose highest bid or contract is TA/SA, `colver_session::Bot::decide`
 does not consult its players: it passes, then plays its first legal card
 (`FirstLegal(NoPrimary)`), and the players observe nothing of that position.
-TRU-05 (search) and TRU-06 (bidding heuristics) lift this.
+Since TRU-05 the DD solver and IS-DD with uniform worlds are exact under TA/SA
+(the solver is checked against brute force), but the heuristic fallback player
+(`rule_player`), the rollout policies and the card beliefs still assume a colour
+trump, so the guard stays. TRU-06 covers TA/SA bidding.
 
 ## Paired arena
 

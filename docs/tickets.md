@@ -32,7 +32,7 @@ Lot 3  Coinche        PLY-01 ; BID-01 ; SCO-01 → SRCH-01 → AGT-01   ⇒ hous
        couleur           │
 Lot 4  Actions v2     ACT-01
                          ├──→ Lot 5 Générale   GEN-01 → GEN-02 ; GEN-03
-                         └──→ Lot 6 TA/SA      TRU-01 → TRU-02 ; TRU-03 ; TRU-04 → TRU-06 ; TRU-05
+                         └──→ Lot 6 TA/SA      TRU-01 → TRU-02 ; TRU-03 ; TRU-04 ; TRU-05 → TRU-07 → TRU-06
 Lot 7  Annonces       ANN-01 → ANN-02 → ANN-03 → ANN-04 ; ANN-05
 Lot 8  Contrée        CON-01
 Lot 9  Classique      CLA-01 → CLA-02 ; CLA-03 ; CLA-04
@@ -310,9 +310,33 @@ Ordre des coups, maître du pli, élagages, symétries de couleurs (`suit_perm.r
 performance est acceptée si documentée).  
 **Tests** : petites fins de donne en TA et SA.
 
+### TRU-07 · Joueurs heuristiques et croyances en TA/SA — M
+**Dépend de** : TRU-05.  
+Le jeu de la carte des bots en TA/SA, hors recherche (faite par TRU-05) :
+- joueurs heuristiques : `rule_player` (joueur de secours des bots), politiques de rollout
+  (`rollout.rs`, méthodes ISMCTS) et jeu de `maxi`, avec une logique simple par mode (TA : pas de
+  coupe, faire valets et 9, monter quand il le faut ; SA : encaisser as et dix, puis les couleurs
+  longues). Ce sont des choix de comportement de bot, pas des règles ;
+- croyances (`card_beliefs`, `belief_state`) : ne plus lire une enchère TA/SA comme une couleur, et
+  ajouter la déduction du TA (fournir sans monter → rien de plus fort dans la couleur demandée)
+  dans `play_deduction`, reportée par TRU-02 ; `game_replay` la suit ;
+- session : lever le garde-fou TA/SA de `Bot::decide` pour le jeu de la carte (joueur principal
+  consulté, secours sûr) ; une méthode de jeu qui ne connaît pas TA/SA (modèle entraîné sous
+  `upstream_legacy`) est refusée explicitement pour ces contrats.
+
+Les enchères (TRU-06) et les modèles neuronaux (schémas ML) restent hors périmètre.  
+**Acceptation** : aucun lecteur de l'atout comme couleur (`trump_suit()`, `Suit::from_u8` sur
+`contract.trump` ou `last_bid_suit`) n'est atteignable par un bot en jeu TA/SA ; les bots de la
+session jouent une donne TA/SA avec leur joueur principal.  
+**Tests** : milliers de donnes TA/SA par joueur heuristique sans coup illégal ni panique ; mondes
+compatibles avec l'historique TA (déduction comprise) ; donne TA complète jouée par les bots de la
+session.
+
 ### TRU-06 · Heuristique d'enchères TA/SA — M
-**Dépend de** : TRU-04.  
-Aucun bot actuel ne sait évaluer une main pour TA/SA.  
+**Dépend de** : TRU-04, TRU-07 (le taux de réussite se mesure avec des bots qui savent jouer TA/SA).  
+Aucun bot actuel ne sait évaluer une main pour TA/SA, ni réagir sans danger à une enchère TA/SA
+adverse (les enchérisseurs lisent `last_bid_suit` comme une couleur) : lever le garde-fou de
+`Bot::decide` pour les enchères.  
 **Acceptation** : en arène, le bot annonce TA/SA à une fréquence non nulle et son taux de réussite est mesuré.  
 **Tests** : mains typiques (quatre valets, cinq as…) → enchère attendue.
 
