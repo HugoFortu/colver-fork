@@ -4,7 +4,7 @@
 # déterministe. Le jeu `rule` ne lit que l'information d'un vrai joueur ; le jeu
 # `heuristic` lit les quatre mains (il sert aux simulations) et n'a donc rien à
 # faire à une table. Choisit toujours parmi les coups légaux du moteur.
-profiles = "house_coinche, upstream_legacy"
+profiles = "house_coinche, house_classic, upstream_legacy"
 
 [bid]
 strategy = "heuristic"

@@ -536,7 +536,7 @@ pub(crate) fn take_index(action: Action) -> Option<u8> {
 }
 
 /// Action de la session pour un indice de prise du moteur.
-fn take_action(index: u8) -> Option<Action> {
+pub(crate) fn take_action(index: u8) -> Option<Action> {
     match index {
         TAKE_PASS => Some(Action::Pass),
         TAKE => Some(Action::Take),
@@ -1223,14 +1223,36 @@ pub(crate) mod tests {
         assert!(s.turned_card.is_none() && s.talon.is_empty());
     }
 
-    /// Les bots passent pendant la prise, par règle, en attendant CLA-03.
+    /// CLA-03 : des bots jouent des donnes classiques entières dans la session, prise
+    /// comprise. Le bot de secours de tes règles (spec `house_coinche_fallback`) décide par
+    /// son joueur principal ; le bot heuristique par son secours ; jamais « premier légal ».
     #[test]
-    fn bots_pass_during_the_classic_take() {
-        let m = house_classic(16);
-        let seat = m.current_player().unwrap();
-        let mut bot = crate::bots::Bot::heuristic(seat);
-        let decision = bot.decide(&m).unwrap();
-        assert_eq!((decision.action, decision.source), (Action::Pass, crate::bots::DecisionSource::Rule));
+    fn bots_play_classic_deals() {
+        use crate::bots::{Bot, DecisionSource};
+        let spec = include_str!("../../arena/bots/house_coinche_fallback.toml");
+        let mut taken = 0;
+        for seed in 40..52 {
+            let mut m = house_classic(seed);
+            let mut bots: Vec<Bot> = Seat::ALL
+                .into_iter()
+                .map(|s| if s.index() % 2 == 0 { Bot::from_toml(s, spec, std::time::Duration::from_secs(5)) } else { Bot::heuristic(s) })
+                .collect();
+            while m.stage == Stage::InDeal {
+                let seat = m.current_player().unwrap();
+                let decision = bots[seat.index() as usize].decide(&m).unwrap();
+                assert!(m.legal_actions(seat).contains(&decision.action));
+                let primary = seat.index() % 2 == 0;
+                match decision.source {
+                    DecisionSource::Forced | DecisionSource::Rule => {}
+                    DecisionSource::Primary => assert!(primary),
+                    DecisionSource::Fallback(_) => assert!(!primary, "secours pour le bot à spec"),
+                    other => panic!("{other:?}"),
+                }
+                act(&mut m, seat, decision.action).unwrap();
+            }
+            taken += usize::from(!m.deal_results()[0].voided);
+        }
+        assert!(taken >= 8, "{taken} / 12");
     }
 
     /// CLA-02 : une donne classique se joue jusqu'au bout dans la session et se marque.

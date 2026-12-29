@@ -80,6 +80,15 @@ that the players receive, through `masked_view`, and the cards of a revealed
 announcement constrain every sampled world (`belote_facts`, ANN-05). Declaring is
 not a player decision yet.
 
+A second exception, for the classic belote take (CLA-03). During `Phase::Taking` (five
+cards each and a public turned card), every bot decides with the same heuristic,
+`bid::classic_take` (take at a strength threshold; no model was ever trained for it).
+The loops do not pass taking actions to `observe`, and they call `init_deal` only once
+the take is done and the hands are complete (`game_loop::init_players`,
+`take_completed`): what the take made public (contract, taker, turned card) is in the
+state. After the take, the turned card stays in the taker's hand in every masked view
+and every sampled world (`classic::revealed_facts`) until it is played.
+
 `init_deal` is also what resets per-deal state, so the same four players are
 reused across a whole match rather than rebuilt (and their models reloaded) each
 deal.
@@ -157,7 +166,8 @@ Outside `upstream_legacy`, `AgentSpec::check_profile` refuses any model and any 
 source other than `uniform`, all of them trained under `upstream_legacy`; the parser
 already rejects such a file. `arena/bots/house_coinche_p0.toml` (heuristic bidding,
 IS-DD on uniform worlds) and `arena/bots/house_coinche_fallback.toml` (heuristic
-bidding, `rule` play) are the two `house_coinche` bots. Note that `heuristic` play
+bidding, `rule` play) are the two `house_coinche` bots; both also declare
+`house_classic` (CLA-03). Note that `heuristic` play
 reads all four hands (it was written for rollouts); at a table it only ever sees a
 masked position, so `rule` is the hidden-information choice.
 

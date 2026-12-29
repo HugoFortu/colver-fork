@@ -1,4 +1,5 @@
 pub mod bid_eval;
+pub mod classic_take;
 pub mod bid_obs;
 pub mod bid_net;
 pub mod maxi;

@@ -100,14 +100,31 @@ impl Tracked {
         // Les règles du match : sous tes règles, enchères et jeu diffèrent d'upstream_legacy.
         // En classique, la donne commence par la prise (retourne et talon).
         let start = m.deal_start();
-        if self.deal != m.deal_number || self.seen > m.deal_actions.len() {
-            self.player.init_deal(&masked(&start, viewer, None));
-            self.ctx = MatchContext::new(m.state.dealer);
-            self.deal = m.deal_number;
-            self.seen = 0;
+        if self.seen > m.deal_actions.len() {
+            self.deal = 0;
         }
         let mut real = start;
-        for (k, record) in m.deal_actions.iter().enumerate() {
+        // Classique : le joueur commence la donne une fois la prise faite, sans en observer
+        // les paroles (`game_loop::init_players`, CLA-03). Ailleurs, dès la donne.
+        let mut first = 0;
+        if real.phase == colver_core::state::Phase::Taking {
+            while first < m.deal_actions.len() && real.phase == colver_core::state::Phase::Taking {
+                let index = engine_index(&real, m.deal_actions[first].action);
+                colver_core::bid_schema::step_v2(&mut real, index).expect("action du journal, déjà validée");
+                first += 1;
+            }
+            if real.phase == colver_core::state::Phase::Taking {
+                // Prise en cours : décidée par l'heuristique de prise, sans état du joueur.
+                return;
+            }
+        }
+        if self.deal != m.deal_number {
+            self.player.init_deal(&masked(&real, viewer, None));
+            self.ctx = MatchContext::new(m.state.dealer);
+            self.deal = m.deal_number;
+            self.seen = first;
+        }
+        for (k, record) in m.deal_actions.iter().enumerate().skip(first) {
             let index = engine_index(&real, record.action);
             // Les joueurs observent les enchères au schéma v2 (TRU-06) : TA, SA et générale
             // compris, comme ils décident. Pas encore les déclarations d'annonces, qu'ils ne
@@ -253,10 +270,6 @@ impl Bot {
         if legal.len() == 1 {
             return Ok(done(legal[0], DecisionSource::Forced));
         }
-        // Prise de la classique : pas encore de bot qui la décide (CLA-03), passe par règle.
-        if m.state.phase == colver_core::state::Phase::Taking {
-            return Ok(done(Action::Pass, DecisionSource::Rule));
-        }
         if m.state.awaiting_declaration() {
             let index = colver_core::announce::default_declaration(&m.state);
             let action = legal.iter().copied().find(|&a| crate::session::declaration_index(&m.state, a) == Some(index));
@@ -353,6 +366,8 @@ impl Bot {
 fn from_engine(m: &Match, index: u8) -> Option<Action> {
     match m.phase() {
         crate::types::Phase::Bidding => Action::from_bid_index_v2(index),
+        // Prise de la classique (CLA-03).
+        crate::types::Phase::TakeRound1 | crate::types::Phase::TakeRound2 => crate::session::take_action(index),
         crate::types::Phase::Play => Action::from_legacy(LegacyAction::Card(index)),
         _ => None,
     }

@@ -182,7 +182,8 @@ rapporte aucune prime (S10, S11 : base 162), alors qu'un capot réalisé par la 
   retourne (5 octets, à faire tenir dans le budget). La retourne est une **information publique** :
   la déterminisation doit la placer chez le preneur. **Donne et prise faites (CLA-01)** :
   `Phase::Taking`, actions de prise, retourne et ordre du talon dans `GameState::turn_up`
-  (96 octets). **Barème fait (CLA-02)** : `classic_score`, S15 verte. Restent les bots (CLA-03).
+  (96 octets). **Barème fait (CLA-02)** : `classic_score`, S15 verte. **Bots faits (CLA-03)** : heuristique de prise, retourne
+  placée chez le preneur dans les mondes, arène classique sans faute.
 
 ### 2.8 Fin de match
 

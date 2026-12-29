@@ -308,6 +308,11 @@ impl Player for ComposedPlayer {
     fn decide(&mut self, state: &GameState, ctx: &MatchContext) -> Result<Decision, AgentError> {
         match state.phase {
             crate::state::Phase::Bidding => self.bid.decide(state, ctx),
+            // Prise de la classique (CLA-03) : une heuristique commune à tous les bots, aucun
+            // modèle n'ayant été entraîné pour elle.
+            crate::state::Phase::Taking => {
+                Ok(Decision::bare(crate::bid::classic_take::take_action(state), "classic_take"))
+            }
             _ => self.play.decide(state, ctx),
         }
     }

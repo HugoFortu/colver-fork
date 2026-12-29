@@ -228,6 +228,18 @@ pub fn public_card(state: &GameState) -> Option<(u8, Card)> {
     (state.contract.is_take() && state.hands[taker as usize] & card_to_bit(turned) != 0).then_some((taker, turned))
 }
 
+/// Faits publics de la classique pour la déterminisation et les croyances (CLA-03) : la
+/// retourne est chez le preneur, et chez personne d'autre, tant qu'il ne l'a pas jouée.
+pub fn revealed_facts(state: &GameState, held: &mut [CardSet; 4], banned: &mut [CardSet; 4]) {
+    if let Some((taker, card)) = public_card(state) {
+        let bit = card_to_bit(card);
+        held[taker as usize] |= bit;
+        for other in (0..4).filter(|&o| o != taker as usize) {
+            banned[other] |= bit;
+        }
+    }
+}
+
 /// Rang de l'ordre `order` parmi les ordres de ses cartes (code de Lehmer, cartes
 /// comparées par indice).
 fn order_rank(order: &[Card; TALON]) -> u32 {
@@ -472,6 +484,64 @@ mod tests {
             made += usize::from(b.made);
         }
         assert!(played > 2000 && voided > 20 && made > 500 && made < played, "{played} {voided} {made}");
+    }
+
+    /// CLA-03 : les mondes tirés après la prise, vus d'un autre siège, mettent la retourne
+    /// chez le preneur tant qu'il ne l'a pas jouée ; un monde qui la place ailleurs est rejeté.
+    #[test]
+    fn sampled_worlds_keep_the_turned_card_with_the_taker() {
+        use crate::agent::masked_view;
+        use crate::play::{apply_play, legal_plays};
+        use crate::search::determinize::{determinize, determinize_greedy, determinize_weighted};
+        use crate::worlds::{retain_valid, UniformWorldSource, WorldSource};
+        let mut rng = StdRng::seed_from_u64(0xC1A_0302);
+        let weights = [[1.0f32; 32]; 4];
+        let mut checked = 0;
+        for _ in 0..60 {
+            let mut s = deal_random_turn_up(rng.gen_range(0..4), classic(false), &mut rng);
+            apply_take(&mut s, TAKE).unwrap();
+            let taker = s.last_bidder;
+            let turned = card_to_bit(s.turned_card().unwrap());
+            // Quelques cartes jouées, en gardant la retourne en main.
+            for _ in 0..rng.gen_range(0..6) {
+                let legal = legal_plays(&s) & !turned;
+                if legal == 0 {
+                    break;
+                }
+                let options: Vec<Card> = CardIter(legal).collect();
+                apply_play(&mut s, options[rng.gen_range(0..options.len())]);
+            }
+            let viewer = (taker + 1 + rng.gen_range(0..3)) % 4;
+            if s.current_player == taker && s.hands[taker as usize] == turned {
+                continue;
+            }
+            let view = masked_view(&s, viewer, None);
+            let respects = |hands: &[CardSet; 4]| hands[taker as usize] & turned != 0;
+            for _ in 0..20 {
+                for world in [
+                    determinize(&view, viewer, &mut rng),
+                    determinize_greedy(&view, viewer, &mut rng),
+                    determinize_weighted(&view, viewer, &weights, &mut rng),
+                ] {
+                    // `determinize` tire par rejet (100 essais) et peut ne rien rendre
+                    // quand un vide connu contraint la donne ; les mondes rendus comptent.
+                    if let Some(world) = world {
+                        assert!(respects(&world.hands), "{:?}", world.hands);
+                        checked += 1;
+                    }
+                }
+            }
+            let worlds = UniformWorldSource.worlds(&view, viewer, 50, &mut rng).unwrap();
+            assert!(worlds.iter().all(respects));
+            // Un monde qui donne la retourne à un autre siège caché est rejeté.
+            let other = (0..4u8).find(|&o| o != taker && o != viewer && s.hands[o as usize] != 0).unwrap();
+            let mut wrong = s.hands;
+            let swap = wrong[other as usize] & wrong[other as usize].wrapping_neg();
+            wrong[taker as usize] = wrong[taker as usize] & !turned | swap;
+            wrong[other as usize] = wrong[other as usize] & !swap | turned;
+            assert_eq!(retain_valid(vec![s.hands, wrong], &view, viewer), vec![s.hands]);
+        }
+        assert!(checked > 2000, "{checked}");
     }
 
     #[test]
