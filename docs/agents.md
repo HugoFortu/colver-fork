@@ -162,6 +162,14 @@ partner's trick from the declarer's. A bot that announces the générale needs a
 that decides in v2 and an evaluation threshold (for instance the share of sampled
 worlds where `generale::declarer_takes_all` holds); neither exists yet.
 
+**All-trump and no-trump (TRU-04).** Humans can bid TA and SA through the session
+(v2 schema) when the profile allows them; no bot can yet. Engine bidders read
+`last_bid_suit` as a suit (0–3) and card play assumes a colour trump, so in a
+position whose highest bid or contract is TA/SA, `colver_session::Bot::decide`
+does not consult its players: it passes, then plays its first legal card
+(`FirstLegal(NoPrimary)`), and the players observe nothing of that position.
+TRU-05 (search) and TRU-06 (bidding heuristics) lift this.
+
 ## Paired arena
 
 `arena paired <a> <b> --profile P --deals N` ([arena.rs](../colver-core/src/arena.rs))

@@ -20,10 +20,10 @@
 //! Le masque d'une position ([`legal_bid_mask`]) est l'intersection de trois choses :
 //! ce que l'état permet (enchère strictement supérieure, coinche d'un adversaire…), ce que
 //! le **profil** connaît ([`BidMask::for_rules`] : TA/SA et générale selon les options) et
-//! ce que le **moteur** sait jouer ([`ENGINE_SUPPORTED`]). Le moteur joue la générale à
-//! une couleur (GEN-01), mais encore ni tout-atout ni sans-atout : ces bits restent à
-//! zéro jusqu'à TRU-01, même pour un profil qui les autorise. Sous `upstream_legacy`, le
-//! masque est exactement l'ancien masque `bidding::legal_bids`.
+//! ce que le **moteur** sait jouer ([`ENGINE_SUPPORTED`] : tout, depuis TRU-04). Une
+//! enchère TA ou SA se juge comme une enchère à une couleur, au montant seul (BID-01 :
+//! même montant interdit quel que soit le mode). Sous `upstream_legacy`, le masque est
+//! exactement l'ancien masque `bidding::legal_bids`.
 //!
 //! Une action v2 s'applique par [`apply_bid`], qui la refuse si elle n'est pas dans le
 //! masque. `GameState::step` et `GameState::legal_actions` restent au schéma v1 : ils ne
@@ -36,7 +36,7 @@
 use crate::bidding::{self, BID_COINCHE, BID_PASS, BID_SURCOINCHE, NUM_BID_ACTIONS};
 use std::fmt;
 use crate::ruleset::{BiddingPolicy, ContractKinds, DealRules, TrumpModes};
-use crate::state::{GameState, Phase};
+use crate::state::{GameState, Phase, TRUMP_ALL, TRUMP_NONE};
 
 /// Version de l'espace d'actions d'enchères historique (43 actions).
 pub const BID_ACTION_SCHEMA_V1: u32 = 1;
@@ -64,6 +64,15 @@ pub enum BidMode {
 }
 
 impl BidMode {
+    /// Atout du contrat (`Contract::trump`) : 0–3, `TRUMP_ALL` ou `TRUMP_NONE`.
+    pub const fn trump(self) -> u8 {
+        match self {
+            BidMode::Suit(s) => s,
+            BidMode::AllTrump => TRUMP_ALL,
+            BidMode::NoTrump => TRUMP_NONE,
+        }
+    }
+
     pub const ALL: [BidMode; 6] =
         [BidMode::Suit(0), BidMode::Suit(1), BidMode::Suit(2), BidMode::Suit(3), BidMode::AllTrump, BidMode::NoTrump];
 }
@@ -161,9 +170,9 @@ const GENERALE_BITS: u128 = 0b11_1111 << GENERALE_SUIT;
 /// Les générales à une couleur (indices 63–66).
 const GENERALE_SUIT_BITS: u128 = 0b1111 << GENERALE_SUIT;
 
-/// Ce que le moteur sait jouer aujourd'hui : les 43 actions historiques et la générale à
-/// une couleur (GEN-01). TRU-01 ajoutera tout-atout et sans-atout.
-pub const ENGINE_SUPPORTED: BidMask = BidMask(V1_BITS | GENERALE_SUIT_BITS);
+/// Ce que le moteur sait jouer : les 69 actions, depuis TRU-04 (générale à une couleur
+/// GEN-01, tout-atout et sans-atout TRU-01 à TRU-04).
+pub const ENGINE_SUPPORTED: BidMask = BidMask(V2_BITS);
 
 impl BidMask {
     pub const EMPTY: BidMask = BidMask(0);
@@ -225,7 +234,18 @@ pub fn legal_bid_mask(state: &GameState) -> BidMask {
         .ruleset
         .rules()
         .unwrap_or_else(|| panic!("règles de la donne inconnues (id {})", state.ruleset.as_u8()));
-    let mut by_state = BidMask::from_v1(bidding::legal_bids(state)).0;
+    let v1 = bidding::legal_bids(state);
+    let mut by_state = BidMask::from_v1(v1).0;
+    // TA et SA : aux montants permis pour une couleur (pique sert de témoin), capot
+    // compris — la surenchère se juge au montant seul.
+    for step in 0..9u8 {
+        if v1 >> bidding::encode_bid(8 + step, 0) & 1 == 1 {
+            by_state |= 1u128 << (POINTS_ALL_TRUMP + step) | 1u128 << (POINTS_NO_TRUMP + step);
+        }
+    }
+    if v1 >> bidding::encode_bid(25, 0) & 1 == 1 {
+        by_state |= 1u128 << CAPOT_ALL_TRUMP | 1u128 << CAPOT_NO_TRUMP;
+    }
     if bidding::generale_open(state) {
         by_state |= GENERALE_BITS;
     }
@@ -254,8 +274,13 @@ pub fn apply_bid(state: &mut GameState, index: u8) -> Result<(), IllegalBid> {
         return Err(IllegalBid { index });
     }
     match BidAction::from_index(index) {
-        Some(BidAction::Generale { mode: BidMode::Suit(suit) }) => bidding::apply_generale(state, suit),
-        // Le masque ne contient hors v1 que les générales à une couleur.
+        Some(BidAction::Generale { mode }) => bidding::apply_generale(state, mode.trump()),
+        Some(BidAction::Points { value, mode: mode @ (BidMode::AllTrump | BidMode::NoTrump) }) => {
+            bidding::apply_all_or_no_trump_bid(state, value, mode.trump())
+        }
+        Some(BidAction::Capot { mode: mode @ (BidMode::AllTrump | BidMode::NoTrump) }) => {
+            bidding::apply_all_or_no_trump_bid(state, 25, mode.trump())
+        }
         _ => bidding::apply_bid(state, index),
     }
     Ok(())
@@ -394,6 +419,22 @@ mod tests {
         id.rules().unwrap().contracts == ContractKinds::PointsCapotGenerale
     }
 
+    fn has_all_no(id: RulesetId) -> bool {
+        id.rules().unwrap().trumps == TrumpModes::ColourAllNo
+    }
+
+    /// Générales que le profil connaît : à une couleur, plus TA et SA s'il les a.
+    fn generale_bits(id: RulesetId) -> u128 {
+        match (has_generale(id), has_all_no(id)) {
+            (false, _) => 0,
+            (true, false) => GENERALE_SUIT_BITS,
+            (true, true) => GENERALE_BITS,
+        }
+    }
+
+    /// Les 20 enchères chiffrées et capots à TA et SA (indices 43–62).
+    const ALL_NO_POINTS_CAPOT: u128 = ((1u128 << 20) - 1) << POINTS_ALL_TRUMP;
+
     /// Donneur Ouest : Nord parle en premier. Mains fictives (une couleur chacun).
     fn opening(id: u8) -> GameState {
         let mut state = GameState::new(W, [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000]);
@@ -408,13 +449,14 @@ mod tests {
     }
 
     /// T05 : la générale n'est proposée que si le profil l'a, au-dessus de tout contrat
-    /// capot compris, et jamais à tout-atout ni sans-atout avant TRU-01.
+    /// capot compris ; à TA et SA seulement si le profil les a aussi (TRU-04).
     #[test]
     fn generale_is_offered_only_when_the_profile_has_it() {
         for id in IDS {
-            let generale = if has_generale(RulesetId::from_raw(id)) { GENERALE_SUIT_BITS } else { 0 };
+            let generale = generale_bits(RulesetId::from_raw(id));
+            let all_no = if has_all_no(RulesetId::from_raw(id)) { ALL_NO_POINTS_CAPOT } else { 0 };
             let mut state = opening(id);
-            assert_eq!(legal_bid_mask(&state), BidMask((1u128 << 41) - 1 | generale), "id {id} : ouverture");
+            assert_eq!(legal_bid_mask(&state), BidMask((1u128 << 41) - 1 | all_no | generale), "id {id} : ouverture");
             bids(&mut state, &[bidding::encode_bid(10, 1), bidding::encode_bid(25, 0)]); // 100 ♥, capot ♠
             let after_capot = BidMask(1 << BID_PASS | 1 << BID_COINCHE | generale);
             assert_eq!(legal_bid_mask(&state), after_capot, "id {id} : après un capot");
@@ -452,11 +494,13 @@ mod tests {
     /// Une action refusée ne change rien.
     #[test]
     fn refused_bids_change_nothing() {
-        let cases: [(u8, &[u8]); 4] = [
-            (0, &[63, 43, 61, 69, 200]),   // upstream_legacy : ni générale ni TA/SA
-            (8, &[63, 66, 43]),            // coinche sans générale
-            (15, &[67, 68, 43, 52, 61]),   // TA/SA : pas encore joués (TRU-01)
-            (20, &[67, 43]),               // contrée : générale à une couleur seulement
+        let cases: [(u8, &[u8]); 6] = [
+            (0, &[63, 43, 61, 69, 200]),       // upstream_legacy : ni générale ni TA/SA
+            (8, &[63, 66, 43]),                // coinche sans générale
+            (12, &[43, 51, 52, 60, 61, 62, 67, 68]), // coinche avec générale, sans TA/SA
+            (15, &[69, 127, 200]),             // hors du schéma
+            (16, &[43, 52, 61, 62]),           // contrée : jamais de TA/SA (ARB-06)
+            (20, &[67, 43]),                   // contrée : générale à une couleur seulement
         ];
         for (id, refused) in cases {
             let state = opening(id);
@@ -522,8 +566,8 @@ mod tests {
     }
 
     /// Enchères aléatoires au schéma v2, puis jeu jusqu'au bout. Le masque vaut l'ancien
-    /// masque, plus la générale à une couleur quand le profil l'a et qu'aucune coinche
-    /// n'est en cours ; après une générale, le déclarant entame ; la donne garde ses 32
+    /// masque, plus, quand le profil les a et qu'aucune coinche n'est en cours, la générale
+    /// et les enchères TA/SA à tout montant supérieur au dernier (TRU-04) ; après une générale, le déclarant entame ; la donne garde ses 32
     /// cartes et ses 162 points ; la générale est réussie si et seulement si le
     /// déclarant fait les huit plis.
     #[test]
@@ -533,7 +577,7 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (seed >> 33) as usize
         };
-        let (mut steps, mut generales, mut made) = (0, 0, 0);
+        let (mut steps, mut generales, mut made, mut all_no) = (0, 0, 0, 0);
         for n in 0..3_000usize {
             let mut deck: Vec<u8> = (0..32).collect();
             for k in (1..32).rev() {
@@ -546,15 +590,31 @@ mod tests {
             while state.phase == Phase::Bidding {
                 let mask = legal_bid_mask(&state);
                 let v1 = bidding::legal_bids(&state);
-                let generale = has_generale(id) && state.coinche_state == 0;
-                let expected = BidMask::from_v1(v1).0 | if generale { GENERALE_SUIT_BITS } else { 0 };
+                let open = state.coinche_state == 0;
+                let generale = has_generale(id) && open;
+                let mut expected = BidMask::from_v1(v1).0 | if generale { generale_bits(id) } else { 0 };
+                if has_all_no(id) && open {
+                    // TA/SA : montant strictement supérieur à la dernière enchère, quel qu'en
+                    // soit le mode ; capot tant qu'aucun capot n'est annoncé.
+                    for step in 0..9u8 {
+                        if 8 + step > state.last_bid_value {
+                            expected |= 1u128 << (43 + step) | 1u128 << (52 + step);
+                        }
+                    }
+                    if state.last_bid_value < 25 {
+                        expected |= 1u128 << 61 | 1u128 << 62;
+                    }
+                }
                 assert_eq!(mask, BidMask(expected), "id {}", id.as_u8());
-                if !has_generale(id) {
+                if !has_generale(id) && !has_all_no(id) {
                     assert_eq!(mask.to_v1(), Some(v1));
                 }
                 // Une passe sur deux, une générale de temps en temps.
                 let pick = match next() % 20 {
-                    0 if generale => 63 + (next() % 4) as u8,
+                    0 if generale => {
+                        let g = BidMask(mask.0 & GENERALE_BITS);
+                        g.indices().nth(next() % g.count() as usize).unwrap()
+                    }
                     k if k % 2 == 0 => BID_PASS,
                     _ => mask.indices().nth(next() % mask.count() as usize).unwrap(),
                 };
@@ -566,6 +626,8 @@ mod tests {
                 continue;
             }
             let declarer = state.last_bidder;
+            assert_eq!(state.contract.trump, state.last_bid_suit);
+            all_no += usize::from(state.contract.trump >= TRUMP_ALL);
             if state.contract.is_generale() {
                 assert_eq!(state.trick_lead, declarer);
                 generales += 1;
@@ -580,6 +642,64 @@ mod tests {
         assert!(steps > 10_000, "{steps}");
         assert!(generales > 100, "{generales}");
         assert!(made < generales, "{made} / {generales}");
+        assert!(all_no > 100, "{all_no}");
+    }
+
+    // ── TRU-04 : enchères à tout-atout et sans-atout ──
+
+    /// Séquence mêlant couleur, TA, SA et capot : la surenchère se juge au montant seul.
+    #[test]
+    fn all_trump_and_no_trump_bids_follow_the_amount_rule() {
+        let mut state = opening(15);
+        bids(&mut state, &[bidding::encode_bid(8, 0)]); // Nord 80 ♠
+        let mask = legal_bid_mask(&state);
+        assert!(!mask.contains(43) && !mask.contains(52), "80 TA ou SA ne surenchérit pas 80 ♠");
+        assert!(mask.contains(44) && mask.contains(53));
+        bids(&mut state, &[44]); // Est 90 TA
+        let mask = legal_bid_mask(&state);
+        for same in [bidding::encode_bid(9, 1), 44, 53] {
+            assert!(!mask.contains(same), "{same} : même montant, autre mode");
+        }
+        assert!(mask.contains(54) && mask.contains(bidding::encode_bid(10, 2)));
+        bids(&mut state, &[54, bidding::encode_bid(11, 3)]); // Sud 100 SA, Ouest 110 ♣
+        assert_eq!((state.last_bid_value, state.last_bid_suit, state.last_bidder), (11, 3, 3));
+        bids(&mut state, &[61]); // Nord capot TA
+        assert_eq!((state.last_bid_value, state.last_bid_suit), (25, TRUMP_ALL));
+        let mask = legal_bid_mask(&state);
+        assert_eq!(mask, BidMask(1 << BID_PASS | 1 << BID_COINCHE | GENERALE_BITS), "plus de capot, quel que soit le mode");
+        bids(&mut state, &[BID_PASS, BID_PASS, BID_PASS]);
+        assert_eq!(state.phase, Phase::Playing);
+        assert_eq!((state.contract.trump, state.contract.value, state.contract.team, state.contract.coinche), (TRUMP_ALL, 25, 0, 0));
+        assert_eq!(state.contract.contract_type(), crate::card::ContractType::AllTrump);
+        assert_eq!((state.trick_lead, state.current_player), (0, 0), "entame après le donneur");
+        assert_eq!(ScoredContract::from_state(&state).kind, ContractKind::Capot(250));
+    }
+
+    /// Un contrat SA se coinche et se surcoinche comme un autre (ARB-01).
+    #[test]
+    fn a_no_trump_contract_can_be_doubled() {
+        let mut state = opening(15);
+        bids(&mut state, &[52, BID_COINCHE]); // Nord 80 SA, Est coinche
+        assert_eq!(state.current_player, 2);
+        assert_eq!(legal_bid_mask(&state), BidMask(1 << BID_PASS | 1 << BID_SURCOINCHE));
+        bids(&mut state, &[BID_PASS, BID_SURCOINCHE]); // Sud accepte, Nord surcoinche
+        assert_eq!(state.phase, Phase::Playing);
+        assert_eq!((state.contract.trump, state.contract.value, state.contract.team, state.contract.coinche), (TRUMP_NONE, 8, 0, 2));
+    }
+
+    /// Générale à TA ou SA : elle clôt les enchères et son déclarant entame.
+    #[test]
+    fn generale_at_all_trump_or_no_trump() {
+        let mut state = opening(15);
+        bids(&mut state, &[56, 67]); // Nord 120 SA, Est générale TA
+        assert_eq!(state.phase, Phase::Playing);
+        assert!(state.contract.is_generale());
+        assert_eq!((state.contract.trump, state.contract.team, state.trick_lead), (TRUMP_ALL, 1, 1));
+
+        let mut state = opening(15);
+        bids(&mut state, &[68]); // Nord générale SA
+        assert_eq!((state.contract.trump, state.trick_lead), (TRUMP_NONE, 0));
+        assert_eq!(ScoredContract::from_state(&state).kind, ContractKind::Generale);
     }
 
     #[test]
