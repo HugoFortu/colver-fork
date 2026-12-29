@@ -428,12 +428,13 @@ mod tests {
     }
 
     /// Donnes classiques jouées au hasard jusqu'au bout, avec et sans annonces : 32 cartes
-    /// conservées, huit plis, 162 points, masque jamais vide hors fin de donne.
+    /// conservées, huit plis, 162 points, masque jamais vide hors fin de donne ; chacune
+    /// marquée (CLA-02).
     #[test]
     fn random_classic_deals_conserve_the_cards() {
         use crate::announce::default_declaration;
         let mut rng = StdRng::seed_from_u64(0xC1A_0006);
-        let (mut played, mut voided) = (0, 0);
+        let (mut played, mut voided, mut made) = (0, 0, 0);
         for deal in 0..3000u32 {
             let ruleset = classic(deal % 2 == 1);
             let mut s = deal_random_turn_up((deal % 4) as u8, ruleset, &mut rng);
@@ -463,8 +464,14 @@ mod tests {
             assert_eq!(s.tricks_won[0] + s.tricks_won[1], 8);
             let capot = s.tricks_won.contains(&8);
             assert_eq!(u16::from(s.points[0]) + u16::from(s.points[1]), if capot { 252 } else { 162 });
+            // Marquée par le barème classique (CLA-02) : réussite si P_T ≥ 82.
+            let b = s.deal_breakdown().expect("donne classique marquée");
+            let taker = s.contract.team as usize;
+            assert_eq!(b.made, b.trick_points[taker] >= 82, "{b:?}");
+            assert!(b.credited.iter().all(|&x| x >= 0) && b.credited[0] + b.credited[1] >= 162, "{b:?}");
+            made += usize::from(b.made);
         }
-        assert!(played > 2000 && voided > 20, "{played} {voided}");
+        assert!(played > 2000 && voided > 20 && made > 500 && made < played, "{played} {voided} {made}");
     }
 
     #[test]

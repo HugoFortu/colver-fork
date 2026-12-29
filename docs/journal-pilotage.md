@@ -137,3 +137,11 @@ dans la branche du ticket suivant.
   `cargo check --workspace --all-targets` : désormais je rejoue aussi les deux vérifications
   `--no-default-features` de la CI avant de pousser.
 
+### CLA-02 · Score classique
+- Branche `feat/classic-scoring`, partie de CLA-01 (PR #37) avant sa fusion.
+- Aucune règle à trancher : §7.3 et ARB-08 couvrent tout (réussite à 82, 81/81 en chute,
+  capot +90 des deux camps, annonces du preneur perdues en chute, pas de générale).
+- Tests locaux : moteur 523 réussis / 0 échec / 53 ignorés (corpus compris ; plus aucune
+  fixture S01–S25 ignorée), session 80, vérifications de la CI (`--workspace`, et les deux
+  `--no-default-features`) sans erreur.
+

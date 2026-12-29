@@ -29,8 +29,8 @@
 //! contrat, multiplicateur, primes, points crédités par camp). C'est le seul endroit
 //! où une donne se marque : [`compute_deal_score`], [`deal_score_delta`] (IS-DD) et
 //! [`contract_made`] y passent tous, avec la politique du profil de l'état
-//! (`GameState::ruleset`). Coinche et contrée de tes règles sont marquées ; la
-//! classique est déclarée mais refusée ([`ScoringError::NotImplemented`]) jusqu'à CLA-02.
+//! (`GameState::ruleset`). Chaque profil de tes règles a son barème depuis CLA-02 ;
+//! [`ScoringError::NotImplemented`] reste pour une politique future déclarée avant son ticket.
 
 use core::fmt;
 
@@ -348,7 +348,7 @@ pub fn score_deal(policy: ScoringPolicy, outcome: &DealOutcome) -> Result<ScoreB
         ScoringPolicy::Legacy => legacy_score(outcome),
         ScoringPolicy::Coinche => coinche_score(outcome),
         ScoringPolicy::Contree => contree_score(outcome),
-        ScoringPolicy::Classic => Err(ScoringError::NotImplemented(policy)),
+        ScoringPolicy::Classic => classic_score(outcome),
     }
 }
 
@@ -685,6 +685,65 @@ fn contree_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
         capot_bonus,
         belote: b,
         announcements: [0, 0],
+        credited,
+    })
+}
+
+/// Barème de la belote classique de tes règles (`house-rules.md` §7.3, ARB-08 ; ticket
+/// CLA-02), avec ou sans annonces.
+///
+/// - Réussite : `P_T ≥ 82`, toujours. Ni la belote ni les annonces ne comptent pour
+///   l'atteindre ; 81/81 est une chute, sans report.
+/// - Réussite : `T = P_T + B_T + A_T + prime`, `D = P_D + B_D + A_D`, prime = 90 si le camp
+///   preneur fait les huit plis (capot à 252). Aucun contrat ajouté.
+/// - Chute : `T = B_T` (annonces du preneur perdues, pas transférées : ARB-08) ;
+///   `D = 162 + B_D + A_D + prime`, prime = 90 si la défense fait les huit plis.
+/// - Pas de générale en classique (ARB-08) : les huit plis d'un seul joueur sont un capot.
+fn classic_score(o: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
+    let unsupported = |what| {
+        Err(ScoringError::Unsupported {
+            policy: ScoringPolicy::Classic,
+            what,
+        })
+    };
+    let c = o.contract;
+    if c.kind != ContractKind::Take {
+        return unsupported("contracts other than a take");
+    }
+    if c.doubling != Doubling::None {
+        return unsupported("doubled contracts");
+    }
+    let taker = c.team as usize;
+    let defense = 1 - taker;
+    let [p, a, b] = [o.trick_points, o.announcements, o.belote];
+    let made = p[taker] >= 82;
+    let mut capot_bonus = [0i16; 2];
+    let mut announcements = [0i16; 2];
+    let mut credited = [0i16; 2];
+    if made {
+        if o.sweep.team() == Some(c.team) {
+            capot_bonus[taker] = CAPOT_BONUS;
+        }
+        credited[taker] = p[taker] + b[taker] + a[taker] + capot_bonus[taker];
+        credited[defense] = p[defense] + b[defense] + a[defense];
+        announcements = a;
+    } else {
+        if o.sweep.team() == Some(defense as u8) {
+            capot_bonus[defense] = CAPOT_BONUS;
+        }
+        credited[taker] = b[taker];
+        credited[defense] = TOTAL_PTS + b[defense] + a[defense] + capot_bonus[defense];
+        announcements[defense] = a[defense];
+    }
+    Ok(ScoreBreakdown {
+        trick_points: p,
+        sweep: o.sweep,
+        made,
+        contract_value: 0,
+        multiplier: 1,
+        capot_bonus,
+        belote: b,
+        announcements,
         credited,
     })
 }
@@ -1249,6 +1308,87 @@ mod tests {
         assert!(checked > 20_000, "{checked}");
     }
 
+    fn classic(team: u8, p: [i16; 2], sweep: Sweep, b: [i16; 2], a: [i16; 2]) -> ScoreBreakdown {
+        let outcome = DealOutcome {
+            contract: ScoredContract { kind: ContractKind::Take, team, declarer: team, doubling: Doubling::None },
+            trick_points: p,
+            sweep,
+            belote: b,
+            announcements: a,
+        };
+        score_deal(ScoringPolicy::Classic, &outcome).unwrap()
+    }
+
+    /// CLA-02 (§7.3, ARB-08) : preneur Nord-Sud, sauf mention.
+    #[test]
+    fn classic_breakdown() {
+        // Réussite : tout se garde, sans contrat ajouté.
+        let b = classic(0, [100, 62], Sweep::None, [20, 0], [50, 20]);
+        assert_eq!((b.made, b.contract_value, b.credited), (true, 0, [170, 82]));
+        // 82 tout juste, belote adverse : réussi (S15).
+        let b = classic(0, [82, 80], Sweep::None, [0, 20], [0, 0]);
+        assert_eq!((b.made, b.credited), (true, [82, 100]));
+        // 81/81 : chute sans report, même avec belote et annonces du preneur.
+        let b = classic(0, [81, 81], Sweep::None, [20, 0], [100, 0]);
+        assert_eq!((b.made, b.announcements, b.credited), (false, [0, 0], [20, 162]));
+        // 80 + belote : la belote ne fait pas réussir. Annonces de la défense gardées.
+        let b = classic(1, [62, 80], Sweep::None, [0, 20], [20, 0]);
+        assert_eq!((b.made, b.credited), (false, [162 + 20, 20]));
+        // Capot du preneur, partenaire compris, ou d'un seul joueur (pas de générale) : 252.
+        for sweep in [Sweep::Team(0), Sweep::Player(0), Sweep::Player(2)] {
+            let b = classic(0, [162, 0], sweep, [0, 0], [0, 0]);
+            assert_eq!((b.capot_bonus, b.credited), ([90, 0], [252, 0]), "{sweep:?}");
+        }
+        // Capot de la défense : 162 + 90 (ARB-08), et sa belote.
+        let b = classic(0, [0, 162], Sweep::Team(1), [0, 20], [50, 0]);
+        assert_eq!((b.made, b.capot_bonus, b.credited), (false, [0, 90], [0, 272]));
+    }
+
+    #[test]
+    fn classic_refuses_what_it_does_not_have() {
+        let refused = |kind, doubling| {
+            let outcome = DealOutcome {
+                contract: ScoredContract { kind, team: 0, declarer: 0, doubling },
+                trick_points: [100, 62],
+                sweep: Sweep::None,
+                belote: [0, 0],
+                announcements: [0, 0],
+            };
+            score_deal(ScoringPolicy::Classic, &outcome).is_err()
+        };
+        assert!(!refused(ContractKind::Take, Doubling::None));
+        assert!(refused(ContractKind::Take, Doubling::Coinche), "contre");
+        assert!(refused(ContractKind::Points(80), Doubling::None), "contrat en points");
+        assert!(refused(ContractKind::Capot(250), Doubling::None), "capot");
+        assert!(refused(ContractKind::Generale, Doubling::None), "générale");
+    }
+
+    /// Aucune donne classique n'a un score négatif ; la réussite ne dépend que de P_T.
+    #[test]
+    fn classic_scores_are_never_negative() {
+        let mut checked = 0;
+        for team in 0..2u8 {
+            for p in 0..=162i16 {
+                for sweep in [Sweep::None, Sweep::Team(0), Sweep::Team(1), Sweep::Player(team)] {
+                    let pts = match sweep.team() {
+                        Some(0) => [162, 0],
+                        Some(_) => [0, 162],
+                        None => [p, 162 - p],
+                    };
+                    for b in [[0, 0], [20, 0], [0, 20]] {
+                        for a in [[0, 0], [50, 0], [0, 20], [100, 100]] {
+                            let s = classic(team, pts, sweep, b, a);
+                            assert!(s.credited.iter().all(|&x| x >= 0) && s.credited[0] + s.credited[1] >= TOTAL_PTS, "{pts:?} {s:?}");
+                            assert_eq!(s.made, pts[team as usize] >= 82);
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
+    }
+
     /// GEN-02 (ARB-07, ARB-10) : déclarant Est (camp E-O).
     #[test]
     fn coinche_generale_breakdown() {
@@ -1375,9 +1515,11 @@ mod tests {
         // house_contree sans option (2 × 8) : marqué depuis CON-01, contrat non ajouté.
         state.ruleset = RulesetId::from_raw(16);
         assert_eq!(deal_breakdown(&state).map(|b| b.credited), Ok([100, 62]));
-        // house_classic sans option (3 × 8) : déclaré, pas encore marqué (CLA-02).
+        // house_classic sans option (3 × 8) : marqué depuis CLA-02, mais seulement une prise.
         state.ruleset = RulesetId::from_raw(24);
-        assert_eq!(deal_breakdown(&state), Err(ScoringError::NotImplemented(ScoringPolicy::Classic)));
+        assert!(matches!(deal_breakdown(&state), Err(ScoringError::Unsupported { policy: ScoringPolicy::Classic, .. })));
+        let take = GameState { contract: Contract { value: crate::classic::TAKE_VALUE, ..state.contract }, ..state };
+        assert_eq!(deal_breakdown(&take).map(|b| b.credited), Ok([100, 62]));
         // house_coinche sans option (8) : marqué depuis SCO-01.
         state.ruleset = RulesetId::from_raw(8);
         assert_eq!(deal_breakdown(&state).map(|b| b.credited), Ok([200, 62]));

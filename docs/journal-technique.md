@@ -14,8 +14,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 519 passés, 0 échec, 54 ignorés. Les ignorés comprennent un doctest et 1 groupe de fixtures de tes règles (CLA-02). Corpus compris. | CLA-01 |
-| `cargo test -p colver-session` | 79 passés, 0 échec | CLA-01 |
+| `cargo test -p colver-core` | 523 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | CLA-02 |
+| `cargo test -p colver-session` | 80 passés, 0 échec | CLA-02 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -50,6 +50,7 @@ Les autres historiques ont leur propre fichier :
 | ANN-05 | 505 | 55 |
 | CON-01 | 511 | 54 |
 | CLA-01 | 519 | 54 |
+| CLA-02 | 523 | 53 |
 
 ## Choix par ticket
 
@@ -336,4 +337,14 @@ Les autres historiques ont leur propre fichier :
   - playgen ne connaît pas la classique (`unreachable!`, déjà refusé sous tes règles).
 - **Benchmark**, en alternance avec `master` (deux passes chacun, ns par rollout) : 841–859 / 1294–1295 / 1345–1346 / 1159–1166, contre 866–869 / 1299–1334 / 1359–1363 / 1186–1191. Pas de régression malgré les 4 octets de plus.
 - **Tests** : T01 (donne partielle puis complément, pour chaque preneur et aux deux tours), T10 (deux tours, huit passes, masques et refus), rang du talon aller-retour, visibilité avant et après la prise, 3 000 donnes classiques jouées au hasard avec et sans annonces (32 cartes, huit plis, 162 points) ; côté session, prise, annulation, refus, vues sans carte du talon, événements privés, snapshot pendant la prise et le jeu.
+
+### CLA-02 · Score classique
+- `classic_score` dans `engine/scoring.rs` (§7.3, ARB-08). Toutes les politiques de score ont désormais leur barème ; la variante `ScoringError::NotImplemented` reste pour une politique future.
+- Réussite : `P_T ≥ 82`, toujours. Ni la belote, même adverse, ni les annonces ne comptent pour l'atteindre ; 81/81 chute, sans report.
+- Réussite : `T = P_T + B_T + A_T` (+90 si le camp preneur fait les huit plis), `D = P_D + B_D + A_D`. Aucun contrat ajouté (`contract_value` = 0).
+- Chute : `T = B_T`. Les annonces du preneur sont perdues, pas transférées (ARB-08, écart assumé à Belote.com). `D = 162 + B_D + A_D` (+90 si la défense fait capot).
+- Pas de générale en classique (ARB-08) : les huit plis d'un seul joueur sont un capot.
+- Refusés (`Unsupported`) : tout contrat autre qu'une prise, et tout contre.
+- Le barème lit déjà les annonces. Leur bout en bout en classique (déclaration, bots) reste à CLA-04.
+- Tests : S15 active ; formules et refus en test unitaire ; propriété (jamais négatif, réussite ⇔ P_T ≥ 82) ; les 3 000 donnes classiques de CLA-01 sont désormais marquées ; une donne classique se joue jusqu'au bout dans la session.
 

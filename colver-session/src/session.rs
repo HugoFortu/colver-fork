@@ -1232,5 +1232,24 @@ pub(crate) mod tests {
         let decision = bot.decide(&m).unwrap();
         assert_eq!((decision.action, decision.source), (Action::Pass, crate::bots::DecisionSource::Rule));
     }
+
+    /// CLA-02 : une donne classique se joue jusqu'au bout dans la session et se marque.
+    #[test]
+    fn classic_deal_is_played_and_scored() {
+        for seed in 20..30 {
+            let mut m = house_classic(seed);
+            let mut seat = m.current_player().unwrap();
+            act(&mut m, seat, Action::Take).unwrap();
+            while m.phase() == Phase::Play {
+                seat = m.current_player().unwrap();
+                let action = m.legal_actions(seat)[0];
+                act(&mut m, seat, action).unwrap();
+            }
+            let result = m.deal_results()[0];
+            assert!(!result.voided);
+            assert!(result.scores.ns + result.scores.ew >= 162, "{result:?}");
+            assert_eq!((m.score(Team::Ns), m.score(Team::Ew)), (result.scores.ns, result.scores.ew));
+        }
+    }
 }
 
