@@ -161,12 +161,13 @@ Le masque légal d'une position (`legal_bid_mask`) est l'intersection de trois m
 2. **le profil** (`BidMask::for_rules`) : il contient toujours les 43 actions v1, plus les 20
    points et capots TA/SA si l'option tout-atout/sans-atout est active, plus 4 générales (ou 6
    avec TA/SA) si l'option générale est active ;
-3. **le moteur** (`ENGINE_SUPPORTED`) : les formes qu'il sait jouer. Aujourd'hui, les 43 actions
-   v1 et la générale à une couleur (GEN-01). TRU-01 ajoutera TA/SA.
+3. **le moteur** (`ENGINE_SUPPORTED`) : les formes qu'il sait jouer, soit les 69 depuis TRU-04.
 
-Sous `upstream_legacy`, et sous tout profil sans générale, le masque v2 vaut exactement l'ancien
-masque `bidding::legal_bids`. Avec la générale, il y ajoute les indices 63–66 tant qu'aucune coinche
-n'est en cours : la générale passe au-dessus de tout contrat, capot compris, clôt aussitôt les
+Sous `upstream_legacy`, et sous tout profil sans générale ni TA/SA, le masque v2 vaut exactement
+l'ancien masque `bidding::legal_bids`. Avec TA/SA, une enchère à tout-atout ou sans-atout se juge au
+montant seul, comme une couleur : même montant interdit quel que soit le mode, capot TA/SA tant
+qu'aucun capot n'est annoncé (TRU-04). Avec la générale, le masque ajoute les indices 63–66 (et 67,
+68 avec TA/SA) tant qu'aucune coinche n'est en cours : la générale passe au-dessus de tout contrat, capot compris, clôt aussitôt les
 enchères (ARB-11), ne se coinche pas (ARB-10), et son déclarant entame (ARB-07). La belote
 classique n'a pas d'enchères : son masque est vide, et sa prise aura son propre espace (CLA-01).
 Les annonces (suites, carrés) ne sont pas des enchères.
@@ -174,8 +175,12 @@ Les annonces (suites, carrés) ne sont pas des enchères.
 `colver-session` convertit dans les deux sens : `Action::to_bid_index_v2` et
 `Action::from_bid_index_v2` pour v2, et `src/legacy.rs` pour v1. `Match::legal_actions` et
 `apply_action` passent par le masque v2, et une enchère s'applique par `bid_schema::apply_bid`.
-`GameState::legal_actions` et `GameState::step` restent au schéma v1 : ils ne proposent pas la
-générale.
+`GameState::legal_actions` et `GameState::step` restent au schéma v1 : ils ne proposent ni la
+générale ni les enchères TA/SA.
+
+Les bots du moteur ne savent pas encore enchérir face à une enchère TA/SA ni jouer un contrat TA/SA
+(TRU-05, TRU-06) : dans ces positions, `Bot::decide` passe en enchères et joue sa première carte
+légale, avec la source `first_legal` et la raison `no_primary`.
 
 **Coût** (`cargo run -p colver-core --bin bench --release`, Apple Silicon, 28 décembre 2026,
 100 000 positions d'enchères aléatoires × 20) : 3,7 ns par appel pour `legal_bids`, 3,8 ns pour

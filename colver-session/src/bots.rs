@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use colver_core::agent::spec::WorldSourceKind;
 use colver_core::agent::{AgentError, AgentSpec, MatchContext, Player};
-use colver_core::state::GameState;
+use colver_core::state::{GameState, Phase as CorePhase, TRUMP_ALL};
 
 use crate::error::{ErrorCode, SessionError};
 use crate::legacy::LegacyAction;
@@ -103,9 +103,12 @@ impl Tracked {
         }
         let mut real = start;
         for (k, record) in m.deal_actions.iter().enumerate() {
-            // Les joueurs observent au schéma v1 : une générale (sans indice v1) n'est pas
-            // observée, mais l'état avance quand même, et le contrat se lit dans l'état.
-            if let (true, Some(index)) = (k >= self.seen, engine_index(record.action)) {
+            // Les joueurs observent au schéma v1 : une générale ou une enchère TA/SA (sans
+            // indice v1) n'est pas observée, mais l'état avance quand même, et le contrat
+            // se lit dans l'état. Rien n'est observé d'une position TA/SA, que les
+            // joueurs ne savent pas lire (voir `all_or_no_trump`).
+            let observed = k >= self.seen && !all_or_no_trump(&real);
+            if let (true, Some(index)) = (observed, engine_index(record.action)) {
                 let forced = match record.action {
                     Action::PlayCard { card } => Some((record.seat, card.index())),
                     _ => None,
@@ -131,6 +134,19 @@ impl Tracked {
         self.sync(m, seat);
         let state = masked(&m.state, seat, None);
         self.player.action(&state, &self.ctx)
+    }
+}
+
+/// Position que les joueurs du moteur ne savent pas encore lire : enchère la plus haute ou
+/// contrat à tout-atout ou sans-atout. Leurs enchérisseurs lisent `last_bid_suit` comme
+/// une couleur, et leur jeu de la carte suppose un atout couleur : TRU-05 (recherche) et
+/// TRU-06 (enchères) les y préparent. D'ici là, le bot passe ou joue sa première carte
+/// légale, sans les consulter.
+fn all_or_no_trump(state: &GameState) -> bool {
+    match state.phase {
+        CorePhase::Bidding => state.last_bid_value > 0 && state.last_bid_suit >= TRUMP_ALL,
+        CorePhase::Playing => state.contract.trump >= TRUMP_ALL,
+        CorePhase::Done => false,
     }
 }
 
@@ -244,6 +260,11 @@ impl Bot {
         };
         if legal.len() == 1 {
             return Ok(done(legal[0], DecisionSource::Forced));
+        }
+        if all_or_no_trump(&m.state) {
+            // Passe en enchères (premier indice légal), plus petite carte en jeu.
+            let why = "no engine player handles all-trump or no-trump yet".to_string();
+            return Ok(done(legal[0], DecisionSource::FirstLegal(FallbackReason::NoPrimary(why))));
         }
         self.rebuild_if_due(m);
 
@@ -372,6 +393,44 @@ mod tests {
             assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced), "{:?}", decision.source);
             assert!(m.legal_actions(current).contains(&decision.action));
             m.apply_action(current, decision.action, m.revision()).unwrap();
+        }
+    }
+
+    /// TRU-04 : face à une enchère TA ou SA, puis pendant un contrat TA ou SA, le bot ne
+    /// consulte pas ses joueurs (qui supposent un atout couleur) : il passe, puis joue
+    /// sa première carte légale. La donne va à son terme.
+    #[test]
+    fn bots_stay_safe_around_all_trump_and_no_trump() {
+        use crate::types::{Contract, Trump};
+        for trump in [Trump::AllTrump, Trump::NoTrump] {
+            let mut m = crate::session::tests::house_coinche(13);
+            let seat = m.current_player().unwrap();
+            let bid = Action::Bid { contract: Contract::Points { value: 100, trump } };
+            m.apply_action(seat, bid, m.revision()).unwrap();
+            let mut bots: Vec<Bot> =
+                Seat::ALL.into_iter().map(|s| Bot::from_toml(s, FALLBACK_SPEC, Duration::from_secs(5))).collect();
+            while m.phase() != crate::types::Phase::DealOver {
+                let current = m.current_player().unwrap();
+                let decision = bots[current.index() as usize].decide(&m).unwrap();
+                let legal = m.legal_actions(current);
+                if m.phase() == crate::types::Phase::Bidding {
+                    assert_eq!(decision.action, Action::Pass, "{trump:?}");
+                }
+                if legal.len() > 1 {
+                    assert!(matches!(decision.source, DecisionSource::FirstLegal(FallbackReason::NoPrimary(_))), "{:?}", decision.source);
+                    assert_eq!(decision.action, legal[0]);
+                }
+                m.apply_action(current, decision.action, m.revision()).unwrap();
+            }
+            assert_eq!(m.state.contract.trump, trump_index(trump));
+        }
+    }
+
+    fn trump_index(trump: crate::types::Trump) -> u8 {
+        match trump {
+            crate::types::Trump::AllTrump => colver_core::state::TRUMP_ALL,
+            crate::types::Trump::NoTrump => colver_core::state::TRUMP_NONE,
+            _ => unreachable!(),
         }
     }
 

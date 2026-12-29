@@ -172,15 +172,32 @@ pub fn apply_bid(state: &mut GameState, action: u8) {
         _ => {
             // Regular bid or capot
             let (value, suit_idx) = decode_bid(action);
-            state.last_bid_value = value;
-            state.last_bid_suit = suit_idx;
-            state.last_bidder = state.current_player;
-            state.coinche_state = 0;
-            state.consecutive_passes = 0;
+            raise(state, value, suit_idx);
         }
     }
 
     // Advance to next player
+    state.current_player = (state.current_player + 1) % 4;
+}
+
+/// Nouvelle enchère la plus haute du joueur actif : `value` codée (8–16, 25 pour le capot)
+/// à l'atout `trump` (0–3, [`TRUMP_ALL`] ou [`TRUMP_NONE`]).
+fn raise(state: &mut GameState, value: u8, trump: u8) {
+    state.last_bid_value = value;
+    state.last_bid_suit = trump;
+    state.last_bidder = state.current_player;
+    state.coinche_state = 0;
+    state.consecutive_passes = 0;
+}
+
+/// Enchère à tout-atout ou sans-atout (TRU-04), chiffrée (`value` 8–16) ou capot (25),
+/// par le joueur actif. Mêmes effets qu'une enchère à une couleur de [`apply_bid`] : la
+/// surenchère se juge au montant seul, quel que soit le mode (BID-01). La légalité se
+/// vérifie avant (`bid_schema::apply_bid`).
+pub fn apply_all_or_no_trump_bid(state: &mut GameState, value: u8, trump: u8) {
+    debug_assert_eq!(state.phase, Phase::Bidding);
+    debug_assert!(trump == TRUMP_ALL || trump == TRUMP_NONE);
+    raise(state, value, trump);
     state.current_player = (state.current_player + 1) % 4;
 }
 
@@ -192,13 +209,14 @@ pub fn generale_open(state: &GameState) -> bool {
     state.phase == Phase::Bidding && state.coinche_state == 0 && state.last_bid_value < GENERALE_VALUE
 }
 
-/// Annonce d'une générale par le joueur actif, à l'atout `suit` : elle clôt aussitôt les
-/// enchères (ARB-11), ne peut être coinchée (ARB-10), et son déclarant entame (ARB-07).
-/// La légalité se vérifie avant (`bid_schema::apply_bid`).
-pub fn apply_generale(state: &mut GameState, suit: u8) {
-    debug_assert!(generale_open(state) && suit < 4);
+/// Annonce d'une générale par le joueur actif, à l'atout `trump` (une couleur, ou TA et
+/// SA depuis TRU-04) : elle clôt aussitôt les enchères (ARB-11), ne peut être coinchée
+/// (ARB-10), et son déclarant entame (ARB-07). La légalité se vérifie avant
+/// (`bid_schema::apply_bid`).
+pub fn apply_generale(state: &mut GameState, trump: u8) {
+    debug_assert!(generale_open(state) && trump <= TRUMP_NONE);
     state.last_bid_value = GENERALE_VALUE;
-    state.last_bid_suit = suit;
+    state.last_bid_suit = trump;
     state.last_bidder = state.current_player;
     state.coinche_state = 0;
     state.consecutive_passes = 0;

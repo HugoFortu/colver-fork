@@ -13,8 +13,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 470 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-03 |
-| `cargo test -p colver-session` | 64 passés, 0 échec | TRU-03 |
+| `cargo test -p colver-core` | 473 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-04 |
+| `cargo test -p colver-session` | 67 passés, 0 échec | TRU-04 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -38,6 +38,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-01 | 462 | 56 |
 | TRU-02 | 464 | 56 |
 | TRU-03 | 470 | 56 |
+| TRU-04 | 473 | 56 |
 
 ## Choix par ticket
 
@@ -189,3 +190,12 @@ Les autres historiques ont leur propre fichier :
 - `belote_facts` : la logique d'une paire (annonce, silence) est factorisée dans `pair_facts`. Elle est appelée sur la paire d'atout (lecture par camp, comme avant), sur chacune des quatre couleurs en TA, et pas du tout en SA. Un test aléatoire vérifie qu'en TA les déductions ne contredisent jamais les vraies mains.
 - Session : en TA, un événement `Belote` par couleur, et `PlayerView::belotes` liste jusqu'à quatre lignes. Le schéma ne change pas : la couleur se lit sur la carte jouée juste avant (`PlayerActed`).
 - Benchmark mesuré en alternance avec le commit précédent, sur la même machine (trois passes chacun, ns par rollout) : avant 836–967 / 1264–1363 / 1379–1431 / 1248–1391, après 816–1264 / 1276–1369 / 1342–1430 / 1195–1325. Pas de régression mesurable. La machine était plus lente que lors de TRU-02 : ces chiffres ne se comparent pas aux 800 ns de TRU-02.
+
+### TRU-04 · Enchères TA/SA
+- `ENGINE_SUPPORTED` couvre les 69 actions. Le masque d'état des enchères TA/SA se déduit du masque v1 : un montant TA/SA est permis quand le même montant l'est à pique, et le capot TA/SA quand le capot à pique l'est. C'est la règle « même montant interdit quel que soit le mode » de BID-01.
+- `bid_schema::apply_bid` applique les points et capots TA/SA par `bidding::apply_all_or_no_trump_bid`, et les générales TA/SA par `apply_generale`, élargie à `trump` 4 et 5. Le chemin v1 partage maintenant `raise` (les mêmes cinq affectations qu'avant), sans changement de comportement. `last_bid_suit` peut valoir 4 ou 5.
+- Session : `contract_from_engine` passe par le schéma v2 et rend aussi les contrats TA/SA (auparavant `None`).
+- Bots de la session : les enchérisseurs du moteur lisent `last_bid_suit` comme une couleur. `Suit::from_u8(4)` est un `transmute` protégé seulement par un `debug_assert`, donc un comportement indéfini en release. Le jeu de la carte suppose aussi un atout couleur. Dans une position dont l'enchère la plus haute ou le contrat est TA/SA, `Bot::decide` ne consulte donc pas ses joueurs : il passe, puis joue sa première carte légale (`FirstLegal(NoPrimary)`), et les joueurs n'observent rien de ces positions. TRU-05 et TRU-06 lèveront cette restriction.
+- Tests existants mis à jour (les miens, pas ceux d'upstream) : ouverture et après-capot de `generale_is_offered_only_when_the_profile_has_it`, `refused_bids_change_nothing`, l'oracle de `random_deals_with_the_v2_mask` et le test session `generale_is_offered_and_played_under_house_rules`. Ils supposaient TA/SA absents du masque.
+- CFN n'accepte toujours que `shdc` : écrire en CFN une position TA/SA panique (index hors bornes), comme avant ce ticket pour un contrat TA/SA construit à la main.
+- Benchmark mesuré en alternance avec TRU-03 (trois passes chacun) : rollouts inchangés (782–814 / 1232–1236 / 1291–1317 / 1115–1134 ns, contre 810–811 / 1240–1241 / 1291–1299 / 1113–1122). `legal_bid_mask` passe de 4,3–4,8 à 5,3–5,4 ns par appel, à cause de la boucle TA/SA ; `legal_bids` v1 est inchangé (3,2–3,6 ns).

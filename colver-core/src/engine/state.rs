@@ -110,7 +110,8 @@ pub struct GameState {
     // ---- Bidding state: 5 bytes ----
     /// Highest bid value so far (0 if no bid). Encoded as value/10.
     pub last_bid_value: u8,
-    /// Trump of highest bid (0-3).
+    /// Atout de l'enchère la plus haute : 0–3, ou [`TRUMP_ALL`] / [`TRUMP_NONE`] sous tes
+    /// règles (TRU-04). Les enchérisseurs du moteur le lisent encore comme une couleur.
     pub last_bid_suit: u8,
     /// Seat that made the highest bid.
     pub last_bidder: u8,

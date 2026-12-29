@@ -230,9 +230,9 @@ impl Match {
         if self.current_player() != Some(seat) {
             return Err(ErrorCode::NotYourTurn.into());
         }
-        // Une enchère se valide sur le masque v2 : une forme que le profil ou le moteur
-        // ne permet pas (TA et SA aujourd'hui) est refusée ici. Une carte, sur le
-        // masque de jeu du moteur.
+        // Une enchère se valide sur le masque v2 : une forme que le profil ne permet pas
+        // (TA/SA ou générale sans l'option) est refusée ici. Une carte, sur le masque de
+        // jeu du moteur.
         let index = if in_bidding {
             match action.to_bid_index_v2() {
                 Some(i) if legal_bid_mask(&self.state).contains(i) => i,
@@ -439,19 +439,28 @@ pub(crate) mod tests {
         Action::Bid { contract: crate::types::Contract::Generale { trump } }
     }
 
-    /// GEN-01 : la session propose la générale à une couleur (pas encore à TA ni à SA),
-    /// l'applique, annonce le contrat et donne l'entame au déclarant.
+    /// Match sous la coinche de tes règles avec générale mais sans TA ni SA.
+    fn house_coinche_without_all_no(seed: u64) -> Match {
+        use colver_core::ruleset::{Options, Profile};
+        let options = Options { all_trump_no_trump: false, ..Options::defaults(Profile::HouseCoinche) };
+        Match::start(Ruleset::for_evaluation(Profile::HouseCoinche, options).unwrap(), seed).0
+    }
+
+    /// GEN-01 : la session propose la générale (à TA et SA depuis TRU-04, quand le profil
+    /// les a), l'applique, annonce le contrat et donne l'entame au déclarant.
     #[test]
     fn generale_is_offered_and_played_under_house_rules() {
         use crate::types::{Contract, Trump};
-        let mut m = house_coinche(7);
+        let m = house_coinche(7);
         let seat = m.current_player().unwrap();
         let legal = m.legal_actions(seat);
-        for trump in [Trump::Spades, Trump::Hearts, Trump::Diamonds, Trump::Clubs] {
+        for trump in Trump::ALL {
             assert!(legal.contains(&generale(trump)), "{trump:?}");
         }
+        let mut m = house_coinche_without_all_no(7);
+        assert_eq!(m.current_player(), Some(seat));
         for trump in [Trump::AllTrump, Trump::NoTrump] {
-            assert!(!legal.contains(&generale(trump)));
+            assert!(!m.legal_actions(seat).contains(&generale(trump)));
             let err = m.apply_action(seat, generale(trump), m.revision()).unwrap_err();
             assert_eq!(err.code, ErrorCode::InvalidAction);
         }
@@ -550,6 +559,77 @@ pub(crate) mod tests {
         assert_eq!(belotes.len(), 8);
         let views = view::belotes(&m.state);
         assert_eq!(views, vec![view::BeloteView { seat: east, rebelote: true }; 4]);
+    }
+
+    /// T05 (TRU-04) : les enchères TA et SA ne sont proposées, et acceptées, que si le
+    /// profil les a.
+    #[test]
+    fn all_trump_and_no_trump_bids_follow_the_profile() {
+        use crate::types::{Contract, Trump};
+        let forms = |trump| {
+            [
+                Action::Bid { contract: Contract::Points { value: 80, trump } },
+                Action::Bid { contract: Contract::Points { value: 160, trump } },
+                Action::Bid { contract: Contract::Capot { trump } },
+                generale(trump),
+            ]
+        };
+        let with = house_coinche(5);
+        let seat = with.current_player().unwrap();
+        for trump in [Trump::AllTrump, Trump::NoTrump] {
+            for action in forms(trump) {
+                assert!(with.legal_actions(seat).contains(&action), "{action:?}");
+            }
+        }
+        let (legacy, _) = Match::create(UPSTREAM_LEGACY, 5).unwrap();
+        for mut m in [house_coinche_without_all_no(5), legacy] {
+            let seat = m.current_player().unwrap();
+            for trump in [Trump::AllTrump, Trump::NoTrump] {
+                for action in forms(trump) {
+                    assert!(!m.legal_actions(seat).contains(&action), "{action:?}");
+                    let before = m.clone();
+                    let err = m.apply_action(seat, action, m.revision()).unwrap_err();
+                    assert_eq!(err.code, ErrorCode::InvalidAction);
+                    assert!(m.state == before.state && m.revision() == before.revision());
+                }
+            }
+        }
+    }
+
+    /// TRU-04 : un contrat TA s'annonce, se joue et se marque de bout en bout.
+    #[test]
+    fn an_all_trump_contract_is_played_and_scored() {
+        use crate::types::{Contract, Trump};
+        let mut m = house_coinche(9);
+        let taker = m.current_player().unwrap();
+        let bid = Action::Bid { contract: Contract::Points { value: 90, trump: Trump::AllTrump } };
+        m.apply_action(taker, bid, m.revision()).unwrap();
+        let mut contract = None;
+        for _ in 0..3 {
+            let seat = m.current_player().unwrap();
+            let t = m.apply_action(seat, Action::Pass, m.revision()).unwrap();
+            contract = contract.or(t.events.iter().find_map(|e| match &e.event {
+                Event::ContractSet { contract } => Some(*contract),
+                _ => None,
+            }));
+        }
+        let contract = contract.expect("contrat annoncé");
+        assert_eq!((contract.contract, contract.bidder), (Contract::Points { value: 90, trump: Trump::AllTrump }, taker));
+        assert_eq!(m.observe(taker).contract.map(|c| c.contract), Some(contract.contract));
+        let mut ended = None;
+        while m.phase() == Phase::Play {
+            let seat = m.current_player().unwrap();
+            let card = m.legal_actions(seat)[0];
+            let t = m.apply_action(seat, card, m.revision()).unwrap();
+            ended = ended.or(t.events.into_iter().find_map(|e| match e.event {
+                Event::DealEnded { result, .. } => Some(result),
+                _ => None,
+            }));
+        }
+        let result = ended.expect("donne terminée");
+        let breakdown = scoring::deal_breakdown(&m.state).unwrap();
+        assert_eq!((result.scores.ns, result.scores.ew), (i32::from(breakdown.credited[0]), i32::from(breakdown.credited[1])));
+        assert_eq!(breakdown.trick_points[0] + breakdown.trick_points[1], 162);
     }
 
     /// T13 : deux mondes qui ne diffèrent que par les cartes cachées d'un siège

@@ -99,17 +99,28 @@ impl Action {
 }
 
 /// Contrat du moteur exprimé dans le schéma, ou `None` sans contrat (donne passée).
-/// Passe par la même table que les enchères.
+/// Passe par la même table que les enchères (schéma v2 : couleur, TA et SA, capot,
+/// générale).
 pub(crate) fn contract_from_engine(contract: &colver_core::state::Contract) -> Option<Contract> {
-    if contract.value == 0 || contract.trump >= 4 {
+    use colver_core::bid_schema::{BidAction, BidMode};
+    use colver_core::state::{TRUMP_ALL, TRUMP_NONE};
+    if contract.value == 0 {
         return None;
     }
-    if contract.is_generale() {
-        // Générale (tes règles, GEN-01) : pas d'indice v1, son atout suffit.
-        let trump = Trump::from(Suit::from_index(contract.trump)?);
-        return Some(Contract::Generale { trump });
-    }
-    match Action::from_legacy(LegacyAction::Bid(encode_bid(contract.value, contract.trump)))? {
+    let mode = match contract.trump {
+        s @ 0..=3 => BidMode::Suit(s),
+        TRUMP_ALL => BidMode::AllTrump,
+        TRUMP_NONE => BidMode::NoTrump,
+        _ => return None,
+    };
+    let action = if contract.is_generale() {
+        BidAction::Generale { mode }
+    } else if contract.is_capot() {
+        BidAction::Capot { mode }
+    } else {
+        BidAction::Points { value: contract.value, mode }
+    };
+    match Action::from_bid_index_v2(action.index()?)? {
         Action::Bid { contract } => Some(contract),
         _ => None,
     }
