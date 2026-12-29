@@ -14,8 +14,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 485 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-07 |
-| `cargo test -p colver-session` | 68 passés, 0 échec | TRU-07 |
+| `cargo test -p colver-core` | 491 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-06 |
+| `cargo test -p colver-session` | 69 passés, 0 échec | TRU-06 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -42,6 +42,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-04 | 473 | 56 |
 | TRU-05 | 476 | 56 |
 | TRU-07 | 485 | 56 |
+| TRU-06 | 491 | 56 |
 
 ## Choix par ticket
 
@@ -221,4 +222,14 @@ Les autres historiques ont leur propre fichier :
 - Écart avec le texte du ticket : `game_replay::TrumpCeilingTracker` ne suit pas le plafond TA. Il ne garde qu'un masque d'atout par joueur, et ne nourrit que les contraintes d'entraînement de playgen, refusé sous tes règles. Il ne fait aucune lecture indéfinie en TA : sa branche couleur n'est atteinte que sous `upstream_legacy`.
 - Session : `Bot::decide` ne garde le garde-fou que pour les enchères (enchère TA/SA la plus haute → passe, TRU-06). Le jeu d'un contrat TA/SA va au joueur principal, qui l'observe. Une spec avec un modèle ou des mondes playgen (`AgentSpec::check_all_or_no_trump`, mêmes conditions que `check_profile` hors `upstream_legacy`) n'est pas consultée dans ce cas : le secours heuristique joue, raison `no_primary`. Un joueur fourni par l'hôte (`with_player`) reste consulté. Test : les specs heuristique, règles, IS-DD uniforme et smart-ISMCTS jouent une donne TA et une donne SA, source `primary`.
 - Benchmark : 5 passes alternées base/branche, 788/782, 1222/1260, 1281/1292, 1106/1103 ns par rollout. C'est dans le bruit de la machine, sauf peut-être la donne complète aléatoire (+3 %), dont le chemin couleur n'a pas changé.
+
+### TRU-06 · Heuristique d'enchères TA/SA
+- Protocole : les joueurs décident et observent les enchères au schéma v2 (69 actions, les 43 premières identiques au v1). `BidFunction::bid` répond en v2 ; l'ancien corps devient `BidFunction::colour_bid` (v1). `bid_schema::step_v2` applique une action, enchère vérifiée contre `legal_bid_mask`, carte comme `step`. Il sert à `game_loop` (enchère illégale → `AgentError::Unsupported`), à `arena::play_deal_hidden` (masque v2 en 128 bits) et à la session (`from_engine` et `engine_index` en v2). `GameState::step` et `legal_actions` restent au v1 : les rollouts et l'entraînement n'en voient rien. Sous `upstream_legacy`, le masque v2 est le masque v1, et une enchère légale s'applique exactement comme par `step`. Le corpus passe sans régénération.
+- Couche TA/SA unique devant les enchérisseurs couleur : `bid_eval::all_or_no_trump::with_all_or_no_trump`, plutôt qu'une modification de chacun des six. Sous un profil sans TA/SA, elle rend la réponse couleur bit pour bit (test sur 1 500 enchères aléatoires, `upstream_legacy` et `house_coinche` couleur seule). Quand la plus haute enchère est TA/SA, l'enchérisseur couleur n'est jamais consulté, puisqu'il lit `last_bid_suit` comme une couleur ; `answer_all_or_no_trump` décide. Sinon, TA/SA est annoncé quand il vaut au moins l'enchère couleur. À égalité, c'est TA/SA : l'égalité vient souvent du plafond à 120 (exemple : maxi annonçait 120 cœur avec V9 secs et quatre valets). Pas de changement de mode sur son partenaire. Coinche, surcoinche et capot proposés par l'enchérisseur couleur sont suivis tels quels.
+- Évaluation : `evaluate_all_trump` compte les maîtresses (V 7, 9 avec le V 5, A derrière V9 3, 10 derrière V9A 2) et la longueur derrière un valet ; `evaluate_no_trump` fait de même avec as et dix, la longueur comptant double derrière un as. Seuils calibrés par `bin/all_no_calibrate.rs` (3 000 donnes, graine 1, 202 s) : la tranche couleur de chaque montant réussit à 57–67 % au double-dummy (« DD ≥ montant »), et chaque seuil TA/SA est le plus petit score dont la tranche atteint ce taux, arrondi vers le prudent. TA : 80 dès 14, 90 dès 19, 100 dès 23, 110 dès 27, 120 dès 33. SA : 80 dès 12, 90 dès 16, 100 dès 20, 110 dès 25, 120 dès 29. Pas de 130, faute de mains pour le mesurer. Ce sont des choix de bot, pas des règles.
+- Réponses à une enchère TA/SA : partenaire → +10 avec une maîtresse du mode (valet en TA, as en SA), jusqu'à 120, sinon passe ; adversaire → coinche avec deux maîtresses du mode, sinon surenchère dans le meilleur mode de sa main (TA, SA ou couleur par `evaluate_for_trump`) s'il vaut plus, sinon passe. La générale reste hors des bots.
+- Croyances : une enchère v2 hors v1 (TA, SA, générale) n'apprend rien à `CardBeliefs` ni à `BeliefState`. Elle aurait été décodée de travers par `decode_bid`.
+- Session : plus de garde-fou d'enchères. Une spec à modèle ou à mondes playgen n'est pas consultée dans un match dont les enchères dépassent le v1 (TA, SA ou générale), de la première enchère à la dernière carte, puisqu'elle observerait des indices v2. Avant TRU-06, une générale n'était pas observée ; elle l'est maintenant.
+- Arène : `arena paired … --all-no` joue `house_*` avec TA/SA. `BotStats::by_mode` et le résumé donnent les contrats et leur réussite par mode. Mesure (1 000 donnes appariées, graine 2026, P0 IS-DD contre secours heuristique, mêmes enchérisseurs) : sur 1 000 contrats, 846 à la couleur, 69 en TA (7 %), 85 en SA (8,5 %). P0 réussit 70,7 % en couleur, 73,9 % en TA, 64,7 % en SA ; le secours 50,0 / 43,5 / 37,6 %. Aucune faute. Consignée dans `docs/measurements/index.jsonl`.
+- Benchmark non relancé : ni `GameState`, ni `play`, ni la recherche n'ont changé, et les rollouts appellent toujours `heuristic_bid` (v1) directement.
 

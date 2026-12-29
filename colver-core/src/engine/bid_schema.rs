@@ -286,6 +286,21 @@ pub fn apply_bid(state: &mut GameState, index: u8) -> Result<(), IllegalBid> {
     Ok(())
 }
 
+/// Une action d'un joueur, quelle que soit la phase : enchère au schéma v2 (vérifiée par
+/// [`apply_bid`]), ou carte (comme `GameState::step`). C'est ainsi que la boucle de match et
+/// l'arène appliquent les décisions des joueurs depuis TRU-06, pour que TA, SA et générale
+/// y passent. Sous `upstream_legacy`, le masque v2 est l'ancien masque : une enchère légale
+/// s'applique exactement comme par `step`.
+pub fn step_v2(state: &mut GameState, action: u8) -> Result<(), IllegalBid> {
+    match state.phase {
+        Phase::Bidding => apply_bid(state, action),
+        _ => {
+            state.step(action);
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

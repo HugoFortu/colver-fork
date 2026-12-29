@@ -26,3 +26,19 @@ dans la branche du ticket suivant.
   session 68 réussis.
 - Écart avec le texte du ticket : `game_replay` ne suit pas le plafond TA (voir
   `docs/journal-technique.md`, section TRU-07).
+- PR #29 : CI verte (« Rust — check & tests » ~25 min, « La roue se construit » 53 s), fusionnée
+  le 29/12/2026 (8ede909).
+
+### TRU-06 · Heuristique d'enchères TA/SA
+- Branche `feat/trump-modes-bid-heuristics`, partie de TRU-07 puis rebasée sur master après la
+  fusion de #29, sans conflit.
+- Imprévu de périmètre : les bots, la boucle de l'arène et la session ne parlaient qu'au schéma
+  d'enchères v1 (43 actions). Annoncer TA/SA demande de faire passer des indices v2 du joueur
+  jusqu'à la boucle de match. Le travail est fait dans ce ticket, sans en créer un nouveau.
+- Tests locaux : moteur 491 réussis / 0 échec / 56 ignorés (corpus compris), session 69, tests
+  Python de la session 8.
+- Imprévu de test : la main « longue couleur à pique » d'un test valait aussi SA 110 (V9A10R♠ +
+  A♥), ce qui se défend ; remplacée par une main nettement couleur. Maxi annonçait 120 cœur avec
+  V9 secs et quatre valets : à montant égal, la couche choisit désormais TA/SA.
+- Mesure en arène rejouée sur le commit propre (bc633b6), résultats identiques au premier passage.
+

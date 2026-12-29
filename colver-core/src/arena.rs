@@ -64,6 +64,8 @@ pub struct DealRun {
     pub passed_out: bool,
     /// Camp preneur et réussite du contrat, si la donne a été jouée.
     pub contract: Option<(u8, bool)>,
+    /// Atout du contrat (0–3, `TRUMP_ALL`, `TRUMP_NONE`), si la donne a été jouée.
+    pub trump: Option<u8>,
     pub decisions: Vec<DecisionLog>,
     pub faults: Vec<Fault>,
 }
@@ -84,15 +86,16 @@ pub fn play_deal_hidden(
     while !state.is_terminal() {
         let seat = state.current_player();
         let before = *state;
-        let legal = before.legal_actions();
         let bidding = before.phase == Phase::Bidding;
+        // Enchères au schéma v2 (TA, SA, générale, TRU-06) ; cartes en 32 bits.
+        let legal = if bidding { crate::bid_schema::legal_bid_mask(&before).0 } else { u128::from(before.legal_actions()) };
         let view = masked_view(&before, seat, None);
         let started = Instant::now();
         let answer = catch_unwind(AssertUnwindSafe(|| players[seat as usize].action(&view, ctx)));
         let micros = started.elapsed().as_micros() as u64;
         let first_legal = legal.trailing_zeros() as u8;
         let action = match answer {
-            Ok(Ok(a)) if a < 64 && legal >> a & 1 == 1 => a,
+            Ok(Ok(a)) if a < 128 && legal >> a & 1 == 1 => a,
             Ok(Ok(a)) => {
                 faults.push(Fault::Illegal { seat, action: a });
                 first_legal
@@ -112,7 +115,7 @@ pub fn play_deal_hidden(
             p.observe(&masked_view(&before, s as u8, forced), seat, action);
         }
         ctx.track(&before, action);
-        state.step(action);
+        crate::bid_schema::step_v2(state, action).expect("action vérifiée contre le masque");
     }
     let passed_out = state.contract.value == 0;
     let score = state.deal_score();
@@ -125,6 +128,7 @@ pub fn play_deal_hidden(
         score: [i32::from(score.scores[0]), i32::from(score.scores[1])],
         passed_out,
         contract,
+        trump: (!passed_out).then_some(state.contract.trump),
         decisions,
         faults,
     }
@@ -164,6 +168,17 @@ pub struct BotStats {
     pub faults: Vec<Fault>,
     pub contracts: u32,
     pub made: u32,
+    /// Contrats pris et réussis par mode : `[couleur, TA, SA]` (TRU-06).
+    pub by_mode: [(u32, u32); 3],
+}
+
+/// Rang du mode d'un atout dans `BotStats::by_mode` : couleur 0, TA 1, SA 2.
+fn mode_rank(trump: u8) -> usize {
+    match trump {
+        crate::state::TRUMP_ALL => 1,
+        crate::state::TRUMP_NONE => 2,
+        _ => 0,
+    }
 }
 
 /// Résultat d'une série appariée.
@@ -266,6 +281,11 @@ pub fn run_paired(a: &AgentSpec, b: &AgentSpec, config: &PairedConfig) -> Result
                 let st = &mut stats[bot_of_team(team)];
                 st.contracts += 1;
                 st.made += u32::from(made);
+                if let Some(trump) = run.trump {
+                    let m = &mut st.by_mode[mode_rank(trump)];
+                    m.0 += 1;
+                    m.1 += u32::from(made);
+                }
             }
         }
     }
@@ -342,6 +362,12 @@ impl PairedReport {
                 st.name, st.contracts, rate, st.faults.len(),
                 ms(&st.bid_micros, 0.50), ms(&st.bid_micros, 0.95), ms(&st.bid_micros, 0.99),
                 ms(&st.play_micros, 0.50), ms(&st.play_micros, 0.95), ms(&st.play_micros, 0.99));
+            if st.by_mode[1].0 + st.by_mode[2].0 > 0 {
+                let pct = |(n, m): (u32, u32)| if n > 0 { 100.0 * m as f64 / n as f64 } else { 0.0 };
+                let _ = writeln!(s, "{} par mode : couleur {} ({:.1} %), TA {} ({:.1} %), SA {} ({:.1} %)",
+                    st.name, st.by_mode[0].0, pct(st.by_mode[0]), st.by_mode[1].0, pct(st.by_mode[1]),
+                    st.by_mode[2].0, pct(st.by_mode[2]));
+            }
         }
         s
     }
@@ -387,6 +413,23 @@ mod tests {
         assert_eq!(paired_deal_state(&config(7, 1), 5).hands, paired_deal_state(&config(7, 3), 5).hands);
         assert!(one.a.faults.is_empty() && one.b.faults.is_empty());
         assert_eq!(one.deals.len(), 40);
+    }
+
+    /// TRU-06 : sous `house_coinche` avec TA/SA, les bots heuristiques annoncent TA et SA
+    /// eux-mêmes, sans faute (enchère illégale, panique), et l'arène compte par mode.
+    #[test]
+    fn heuristic_bots_bid_all_trump_and_no_trump_in_the_arena() {
+        let options = Options { announcements: false, generale: false, ..Options::defaults(Profile::HouseCoinche) };
+        let ruleset = Ruleset::for_evaluation(Profile::HouseCoinche, options).unwrap();
+        let (a, b) = (spec(MAXI, "maxi"), spec(RULE, "rule"));
+        let report = run_paired(&a, &b, &PairedConfig { ruleset, deals: 150, seed: 6, threads: 2 }).unwrap();
+        assert!(report.a.faults.is_empty() && report.b.faults.is_empty(), "{:?} {:?}", report.a.faults, report.b.faults);
+        for st in [&report.a, &report.b] {
+            let modes = st.by_mode;
+            assert_eq!(modes.iter().map(|m| m.0).sum::<u32>(), st.contracts);
+            assert!(modes[1].0 + modes[2].0 > 0, "{} : {modes:?}", st.name);
+        }
+        assert!(report.summary().contains("par mode"));
     }
 
     /// Un bot qui ne déclare pas le profil, ou qui charge un modèle, n'est pas assis.
