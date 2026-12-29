@@ -513,6 +513,20 @@ impl AgentSpec {
         if profile == Profile::UpstreamLegacy {
             return Ok(());
         }
+        self.check_untrained(&profile.to_string())
+    }
+
+    /// Ce bot peut-il jouer un contrat à tout-atout ou sans-atout (TRU-07) ? Ses modèles et
+    /// les mondes playgen ont été entraînés sous `upstream_legacy`, où ces contrats
+    /// n'existent pas : leurs encodages lisent l'atout comme une couleur. Mêmes conditions
+    /// que pour s'asseoir hors `upstream_legacy`, déclaration de profil mise à part.
+    pub fn check_all_or_no_trump(&self) -> Result<(), AgentError> {
+        self.check_untrained("all-trump or no-trump contracts")
+    }
+
+    /// Aucun modèle, et des mondes uniformes s'il en faut : rien d'entraîné sous
+    /// `upstream_legacy`. `context` nomme ce qui l'exige, pour le message.
+    fn check_untrained(&self, context: &str) -> Result<(), AgentError> {
         let models = [
             ("bid.model", &self.bid.model),
             ("bid.play_model", &self.bid.play_model),
@@ -523,14 +537,14 @@ impl AgentSpec {
         ];
         if let Some((key, _)) = models.iter().find(|(_, m)| m.is_some()) {
             return Err(AgentError::Unsupported(format!(
-                "{key}: every model was trained under upstream_legacy, not {profile}"
+                "{key}: every model was trained under upstream_legacy, not {context}"
             )));
         }
         let uses_worlds = matches!(self.play.method.as_str(), "isdd" | "dmc_then_isdd")
             || self.bid.strategy == "rollout";
         if uses_worlds && self.worlds.kind != WorldSourceKind::Uniform {
             return Err(AgentError::Unsupported(format!(
-                "worlds.source must be \"uniform\" under {profile}: playgen was trained under upstream_legacy"
+                "worlds.source must be \"uniform\" under {context}: playgen was trained under upstream_legacy"
             )));
         }
         Ok(())
@@ -1001,6 +1015,33 @@ mod tests {
             "profiles = \"house_belote\"\n",
         ] {
             assert!(AgentSpec::from_toml_str(refused).is_err(), "{refused}");
+        }
+    }
+
+    /// TRU-07 : un contrat TA ou SA se joue sans modèle ni mondes playgen, entraînés sous
+    /// `upstream_legacy` où ces contrats n'existent pas.
+    #[test]
+    fn all_trump_and_no_trump_refuse_models_and_playgen_worlds() {
+        for fit in [
+            "[play]\nmethod = \"heuristic\"\n",
+            "[play]\nmethod = \"rule\"\n",
+            "[play]\nmethod = \"isdd\"\n[worlds]\nsource = \"uniform\"\n",
+            "[play]\nmethod = \"smart_ismcts\"\n",
+            "[play]\nmethod = \"oracle_dd\"\n",
+        ] {
+            let spec = AgentSpec::from_toml_str(fit).unwrap();
+            assert!(spec.check_all_or_no_trump().is_ok(), "{fit}");
+        }
+        for unfit in [
+            "[play]\nmethod = \"dmc\"\nmodel = \"m.bin\"\n",
+            "[play]\nmethod = \"isdd\"\n[worlds]\nsource = \"playgen\"\nmodel = \"p.bin\"\n",
+            "[play]\nmethod = \"isdd\"\n",
+            "[bid]\nstrategy = \"nn\"\nmodel = \"m.bin\"\n",
+            "[belief]\nmodel = \"b.bin\"\n",
+        ] {
+            let spec = AgentSpec::from_toml_str(unfit).unwrap();
+            let err = spec.check_all_or_no_trump().unwrap_err().to_string();
+            assert!(err.contains("all-trump or no-trump"), "{unfit} : {err}");
         }
     }
 }

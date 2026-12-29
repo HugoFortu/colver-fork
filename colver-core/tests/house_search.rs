@@ -141,6 +141,125 @@ fn an_isdd_player_plays_all_trump_and_no_trump_deals() {
     }
 }
 
+/// TRU-07 : les joueurs heuristiques (règles, rollout, maxi) et le solveur jouent des donnes
+/// TA et SA sans coup illégal ni panique (`Suit::from_u8(4)` est indéfini en release, et une
+/// assertion en debug) ; la donne garde ses 32 cartes et ses 162 points (252 au capot).
+#[test]
+fn heuristic_players_play_all_trump_and_no_trump_deals() {
+    use colver_core::state::{TRUMP_ALL, TRUMP_NONE};
+    let mut rng = StdRng::seed_from_u64(0x5EA4C_0007);
+    let mut by_player = [0usize; 4];
+    for deal in 0..4_000usize {
+        let mut state = house_deal(&mut rng);
+        state.contract.trump = if deal % 2 == 0 { TRUMP_ALL } else { TRUMP_NONE };
+        while state.phase == Phase::Playing {
+            let legal = legal_plays(&state);
+            let kind = (deal + state.current_player as usize) % 4;
+            let card = match kind {
+                0 => rule_player::rule_play_action(&state),
+                1 => rollout::heuristic_play_action(&state),
+                2 => maxi::maxi_play_action(&state),
+                _ if tricks_done(&state) >= 4 => solver::solve_best_card(&state),
+                _ => rule_player::rule_play_action(&state),
+            };
+            assert_ne!(legal & card_to_bit(card), 0, "donne {deal} : coup illégal du joueur {kind}");
+            by_player[kind] += 1;
+            apply_play(&mut state, card);
+        }
+        assert_eq!(state.played_cards, ALL_CARDS);
+        let total = u16::from(state.points[0]) + u16::from(state.points[1]);
+        assert!(total == 162 || total == 252, "donne {deal} : {total}");
+    }
+    assert!(by_player.iter().all(|&n| n > 20_000), "{by_player:?}");
+}
+
+/// TRU-07 : les heuristiques TA/SA jouent mieux que « la première carte légale ». Chaque
+/// donne est jouée deux fois, camps échangés, pour retirer la chance des cartes : le camp du
+/// joueur heuristique marque plus de la moitié des points.
+#[test]
+fn heuristic_players_beat_first_legal_in_all_trump_and_no_trump() {
+    use colver_core::state::{TRUMP_ALL, TRUMP_NONE};
+    type Pick = fn(&GameState) -> Card;
+    let players: [(&str, Pick); 3] = [
+        ("rule", rule_player::rule_play_action),
+        ("heuristic", rollout::heuristic_play_action),
+        ("maxi", maxi::maxi_play_action),
+    ];
+    for (name, pick) in players {
+        for trump in [TRUMP_ALL, TRUMP_NONE] {
+            let mut rng = StdRng::seed_from_u64(0x5EA4C_0008);
+            let (mut mine, mut total) = (0u32, 0u32);
+            for _ in 0..500 {
+                let mut start = house_deal(&mut rng);
+                start.contract.trump = trump;
+                for smart_team in 0..2u8 {
+                    let mut state = start;
+                    while state.phase == Phase::Playing {
+                        let card = if GameState::player_team(state.current_player) == smart_team {
+                            pick(&state)
+                        } else {
+                            legal_plays(&state).trailing_zeros() as Card
+                        };
+                        apply_play(&mut state, card);
+                    }
+                    mine += u32::from(state.points[smart_team as usize]);
+                    total += u32::from(state.points[0]) + u32::from(state.points[1]);
+                }
+            }
+            let share = f64::from(mine) / f64::from(total);
+            assert!(share > 0.6, "{name}, mode {trump} : {share:.3}");
+        }
+    }
+}
+
+/// TRU-07 : en TA et SA, les croyances heuristiques (inférences douces comprises) n'excluent
+/// jamais une carte qu'un joueur détient, et les mondes qu'elles pondèrent sont compatibles
+/// avec tout l'historique : en TA, qui a fourni sous la plus forte carte de la couleur
+/// demandée ne reçoit rien de plus fort dans cette couleur.
+#[test]
+fn determinized_worlds_respect_all_trump_and_no_trump_history() {
+    use colver_core::state::{TRUMP_ALL, TRUMP_NONE};
+    let mut rng = StdRng::seed_from_u64(0x5EA4C_0009);
+    let (mut ceilings, mut weighted) = (0usize, 0usize);
+    for deal in 0..3_000 {
+        let mut start = house_deal(&mut rng);
+        start.contract.trump = if deal % 2 == 0 { TRUMP_ALL } else { TRUMP_NONE };
+        let observer = rng.gen_range(0..4u8);
+        let mut beliefs = CardBeliefs::new(&start, observer);
+        let mut state = start;
+        let mut history = Vec::new();
+        let stop = rng.gen_range(8..28);
+        for _ in 0..stop {
+            let legal = legal_plays(&state);
+            let card = select_nth_card(legal, rng.gen_range(0..legal.count_ones()));
+            let player = state.current_player;
+            let d = play_deduction(&state, card);
+            assert!(d.lead_ceiling.is_none() || start.contract.trump == TRUMP_ALL);
+            if d.lead_ceiling.is_some() && player != observer {
+                ceilings += 1;
+            }
+            beliefs.record_action(&state, player, card);
+            history.push((player, card));
+            apply_play(&mut state, card);
+        }
+        if state.phase != Phase::Playing {
+            continue;
+        }
+        for p in (0..4).filter(|&p| p != observer as usize) {
+            for card in CardIter(state.hands[p]) {
+                assert!(beliefs.raw_weights()[p][card as usize] > 0.0, "carte {card} exclue à tort chez {p} : {history:?}");
+            }
+        }
+        for _ in 0..4 {
+            if let Some(w) = determinize_weighted(&state, observer, &beliefs.normalized_weights(), &mut rng) {
+                assert!(compatible(&start, &history, &w.hands), "monde pondéré incompatible : {history:?}");
+                weighted += 1;
+            }
+        }
+    }
+    assert!(ceilings > 1_000 && weighted > 5_000, "{ceilings} {weighted}");
+}
+
 /// Un monde est compatible avec l'historique si, en rendant à chacun les cartes qu'il a jouées
 /// depuis le début, chaque coup joué était légal.
 fn compatible(start: &GameState, history: &[(u8, Card)], world: &[CardSet; 4]) -> bool {

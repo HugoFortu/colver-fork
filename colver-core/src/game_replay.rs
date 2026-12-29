@@ -525,6 +525,9 @@ impl TrumpCeilingTracker {
             // montée de qui coupe sous son partenaire maître). La copie ci-dessous décrit
             // upstream_legacy.
             debug_assert_eq!(state.current_player, player);
+            // Tout-atout (TRU-07) : le plafond dans la couleur demandée (`d.lead_ceiling`)
+            // n'est pas suivi, ce traqueur ne connaît que l'atout couleur. Il ne nourrit que
+            // les contraintes d'entraînement de playgen, refusé sous tes règles.
             let d = crate::play::play_deduction(state, card_played);
             self.deduced_voids[player as usize] |= d.voids;
             self.ceiling_mask[player as usize] |= d.absent_trump_ranks();

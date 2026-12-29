@@ -270,8 +270,9 @@ impl BeliefState {
         }
 
         // If there's a bid on the table, reduce weights in the bid suit
-        // (passer couldn't overbid → less likely to have strong trump there)
-        if state.last_bid_value > 0 {
+        // (passer couldn't overbid → less likely to have strong trump there).
+        // TRU-07 : une enchère TA ou SA n'est pas une couleur, rien n'est appris.
+        if state.last_bid_value > 0 && state.last_bid_suit < crate::state::TRUMP_ALL {
             let bid_suit = state.last_bid_suit;
             // Reduce all trump cards in bid suit
             self.apply_suit_factor(player, bid_suit, 0.7);
@@ -310,6 +311,9 @@ impl BeliefState {
     fn record_coinche(&mut self, player: u8, state: &GameState) {
         // Boost opponent's trump J/9 and side aces (soft only, no hard constraint)
         let bid_suit = state.last_bid_suit;
+        if bid_suit >= crate::state::TRUMP_ALL {
+            return; // TRU-07 : une enchère TA ou SA n'est pas une couleur.
+        }
         let jack = make_card(Suit::from_u8(bid_suit), 3);
         let nine = make_card(Suit::from_u8(bid_suit), 2);
         self.apply_factor(player, jack, 3.0);
@@ -343,10 +347,14 @@ impl BeliefState {
         let trump_suit = state.contract.trump;
 
         // === Hard constraints from following rules ===
-        if state.trick_count > 0 && crate::play::legality(state) == crate::ruleset::LegalityPolicy::House {
-            // Tes règles : la déduction du moteur, seule source (sous-coupe obligatoire,
-            // montée de qui coupe sous son partenaire maître). Les copies ci-dessous
-            // décrivent upstream_legacy.
+        let all_or_no_trump = trump_suit >= crate::state::TRUMP_ALL;
+        if state.trick_count > 0
+            && (all_or_no_trump || crate::play::legality(state) == crate::ruleset::LegalityPolicy::House)
+        {
+            // Tes règles, et tout-atout ou sans-atout : la déduction du moteur, seule source
+            // (sous-coupe obligatoire, montée de qui coupe sous son partenaire maître,
+            // montée dans la couleur demandée en TA). Les copies ci-dessous décrivent
+            // upstream_legacy.
             debug_assert_eq!(state.current_player, player);
             let d = crate::play::play_deduction(state, card);
             for suit_idx in 0..4u8 {
@@ -356,6 +364,10 @@ impl BeliefState {
             }
             if let Some(best_rank) = d.trump_ceiling {
                 self.apply_trump_ceiling(player, state.contract.trump, best_rank);
+            }
+            if let Some(best_rank) = d.lead_ceiling {
+                let lead_suit = card_suit_u8(state.current_trick[state.trick_lead as usize]);
+                self.apply_trump_ceiling(player, lead_suit, best_rank);
             }
         } else if state.trick_count > 0 {
             // Not the leader — check if followed suit
@@ -411,6 +423,10 @@ impl BeliefState {
         }
 
         // === Soft constraints ===
+        // Écrites pour l'atout couleur : rien en tout-atout ni en sans-atout (TRU-07).
+        if all_or_no_trump {
+            return;
+        }
         if state.trick_count == 0 {
             // This player is the leader
             let played_rank = card_rank(card);
@@ -864,6 +880,52 @@ mod tests {
         for _ in 0..50 {
             let result = bs.determinize(&state, &mut rng);
             assert!(result.is_some(), "Determinize should succeed without constraints");
+        }
+    }
+
+    /// TRU-07 : passe et coinche sur une enchère TA ou SA ne la lisent pas comme une couleur ;
+    /// en TA, qui fournit sous la plus forte carte de la couleur demandée n'a rien de plus fort
+    /// dans cette couleur ; aucune inférence douce en TA ni en SA.
+    #[test]
+    fn all_trump_and_no_trump_are_not_read_as_a_suit() {
+        use crate::state::{Contract, Phase, TRUMP_ALL, TRUMP_NONE};
+        let hands = [0xFF, 0xFF00 | (1 << 24), 0xFF_0000, 0xFE00_0000];
+        for trump in [TRUMP_ALL, TRUMP_NONE] {
+            let mut bidding = GameState::new(3, hands);
+            bidding.last_bid_value = 10;
+            bidding.last_bid_suit = trump;
+            let mut beliefs = BeliefState::new(0, hands[0]);
+            let start = beliefs.soft_weights;
+            beliefs.record_bid(2, BID_COINCHE, &bidding);
+            beliefs.record_bid(1, BID_PASS, &bidding);
+            // La passe garde sa lecture « pas de V ni de 9 forts » sur les quatre couleurs.
+            for card in 0..32 {
+                if card % 8 != 2 && card % 8 != 3 {
+                    assert_eq!(beliefs.soft_weights[1][card], start[1][card], "mode {trump}, carte {card}");
+                    assert_eq!(beliefs.soft_weights[2][card], start[2][card], "mode {trump}, carte {card}");
+                }
+            }
+
+            let mut state = GameState::new(3, hands);
+            state.phase = Phase::Playing;
+            state.contract = Contract { trump, value: 8, team: 0, coinche: 0 };
+            state.trick_lead = 3;
+            state.current_player = 3;
+            let mut beliefs = BeliefState::new(0, hands[0]);
+            let start = beliefs.soft_weights;
+            for (player, card) in [(3u8, 31u8), (0, 0), (1, 24)] {
+                beliefs.record_play(player, card, &state); // A♣, 7♠, 7♣
+                state.step(card);
+            }
+            let excluded = beliefs.soft_weights[1][26] == 0.0 && beliefs.soft_weights[1][27] == 0.0;
+            assert_eq!(excluded, trump == TRUMP_ALL, "mode {trump} : 9♣ et V♣ chez Est");
+            for p in 1..4 {
+                for card in [28usize, 29, 30, 8, 16] {
+                    if beliefs.soft_weights[p][card] > 0.0 {
+                        assert_eq!(beliefs.soft_weights[p][card], start[p][card], "mode {trump}, siège {p}, carte {card}");
+                    }
+                }
+            }
         }
     }
 }

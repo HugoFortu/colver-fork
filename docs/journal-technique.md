@@ -13,8 +13,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 476 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-05 |
-| `cargo test -p colver-session` | 67 passés, 0 échec | TRU-04 |
+| `cargo test -p colver-core` | 485 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-07 |
+| `cargo test -p colver-session` | 68 passés, 0 échec | TRU-07 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -40,6 +40,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-03 | 470 | 56 |
 | TRU-04 | 473 | 56 |
 | TRU-05 | 476 | 56 |
+| TRU-07 | 485 | 56 |
 
 ## Choix par ticket
 
@@ -210,3 +211,13 @@ Les autres historiques ont leur propre fichier :
 - Non couverts, car hors « solveur et recherche » : le joueur heuristique (`rule_player`), les politiques de rollout (`rollout.rs`) et les croyances (`card_beliefs`, `belief_state`), qui lisent `trump_suit()` ou `last_bid_suit` comme une couleur, ainsi que le plafond de TA dans `play_deduction`, qui ne sert qu'aux croyances. Le garde-fou TA/SA des bots de la session reste donc en place.
 - `dd_bench [donnes] modes` résout aussi chaque donne à TA et SA, et donne le nombre de nœuds par mode avec `--features solver_stats`. 300 donnes complètes : 406 137 nœuds à l'atout couleur, 485 064 en TA (×1,19), 920 759 en SA (×2,27) ; en temps moyen, 7,7 / 9,4 / 17,5 ms. Le SA coûte plus, faute de coupe qui force le jeu. Perte acceptée par le ticket.
 - Benchmark général inchangé (794 / 1213 / 1268 / 1113 ns par rollout) ; l'atout couleur garde exactement le même chemin dans le solveur.
+
+### TRU-07 · Joueurs heuristiques et croyances en TA/SA
+- Un seul joueur TA/SA à information cachée, `rule_player::all_or_no_trump_play_action`, sert de branche TA/SA à `rule_play_action`, `rollout::heuristic_play_action` et `maxi::maxi_play_action`. Leur logique couleur reste intacte, et `upstream_legacy` n'a pas de contrat TA/SA. La règle : une carte est maîtresse si aucune carte cachée de sa couleur ne la bat (ordre de l'atout en TA, naturel en SA). À l'entame, encaisser une maîtresse (d'abord là où il reste des cartes à prendre, puis la plus riche), sinon jouer la plus faible carte de la couleur la plus longue. En fournissant, charger un partenaire maître sûr ; sinon prendre avec la plus faible carte gagnante sûre (ou gagnante en dernier joueur), sinon céder la moins chère. En défausse, garder ses maîtresses. Ce sont des choix de bot, pas des règles. Le rollout et maxi voient toutes les mains mais n'en lisent ici que la leur : c'est assez pour un rollout, et c'est plus simple qu'une seconde politique. Contre « première carte légale », en donnes appariées, le camp heuristique fait 67,6 % des points en TA et 62,7 % en SA.
+- `play_deduction` gagne `lead_ceiling`. En TA, fournir sous la plus forte carte de la couleur demandée prouve « rien de plus fort dans cette couleur », puisqu'il fallait monter, partenaire compris. En SA, rien. Le champ est séparé de `trump_ceiling` (atout couleur) pour qu'un consommateur ancien ne l'applique pas à `contract.trump` = 4. `apply_play` n'en tient pas compte : `voids` ne code que des vides.
+- `CardBeliefs` et `BeliefState` prennent en TA/SA les faits du moteur (`play_deduction`, vides et plafond), quelle que soit la légalité. Ils sautent les inférences douces, écrites pour l'atout couleur (« entame de l'as, donc le 10 et le roi », coupes), et ne lisent plus une coinche (ni, pour `BeliefState`, une passe) sur une enchère TA/SA comme une couleur : c'était un `Suit::from_u8(4)`, indéfini en release. Les mondes pondérés de l'IS-DD respectent donc le plafond TA. Test : 3 000 donnes TA/SA, plus de 1 000 plafonds hors observateur, aucune carte réelle exclue, chaque monde pondéré rejouable. Sans le plafond, le test échoue.
+- `partner_is_master` reste réservé à l'atout couleur. Une branche TA/SA y coûtait jusqu'à 5 % sur les rollouts aléatoires, dans le bruit de mesure : le joueur TA/SA appelle `play::lead_suit_leader`.
+- Écart avec le texte du ticket : `game_replay::TrumpCeilingTracker` ne suit pas le plafond TA. Il ne garde qu'un masque d'atout par joueur, et ne nourrit que les contraintes d'entraînement de playgen, refusé sous tes règles. Il ne fait aucune lecture indéfinie en TA : sa branche couleur n'est atteinte que sous `upstream_legacy`.
+- Session : `Bot::decide` ne garde le garde-fou que pour les enchères (enchère TA/SA la plus haute → passe, TRU-06). Le jeu d'un contrat TA/SA va au joueur principal, qui l'observe. Une spec avec un modèle ou des mondes playgen (`AgentSpec::check_all_or_no_trump`, mêmes conditions que `check_profile` hors `upstream_legacy`) n'est pas consultée dans ce cas : le secours heuristique joue, raison `no_primary`. Un joueur fourni par l'hôte (`with_player`) reste consulté. Test : les specs heuristique, règles, IS-DD uniforme et smart-ISMCTS jouent une donne TA et une donne SA, source `primary`.
+- Benchmark : 5 passes alternées base/branche, 788/782, 1222/1260, 1281/1292, 1106/1103 ns par rollout. C'est dans le bruit de la machine, sauf peut-être la donne complète aléatoire (+3 %), dont le chemin couleur n'a pas changé.
+

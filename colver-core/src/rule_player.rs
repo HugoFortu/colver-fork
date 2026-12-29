@@ -13,8 +13,8 @@
 //! - Decisions based on card counting and probability
 
 use crate::card::*;
-use crate::play::partner_is_master;
-use crate::state::GameState;
+use crate::play::{lead_suit_leader, partner_is_master};
+use crate::state::{GameState, TRUMP_ALL};
 
 /// Pick a card to play using only hidden-information rules.
 pub fn rule_play_action(state: &GameState) -> u8 {
@@ -24,6 +24,9 @@ pub fn rule_play_action(state: &GameState) -> u8 {
 
     if count == 1 {
         return legal32.trailing_zeros() as u8;
+    }
+    if state.contract.trump >= TRUMP_ALL {
+        return all_or_no_trump_play(state, legal32);
     }
 
     let player = state.current_player;
@@ -332,4 +335,165 @@ fn opponents_might_beat(state: &GameState, trump_suit: Suit) -> bool {
         }
     }
     false
+}
+
+// ── Tout-atout et sans-atout (TRU-07) ────────────────────────────────
+
+/// Carte à jouer en tout-atout ou en sans-atout, avec la même information cachée que
+/// [`rule_play_action`] : sa main, le pli, les cartes jouées, les vides connus.
+///
+/// Aucune couleur ne coupe : seule la couleur demandée gagne, dans l'ordre de l'atout
+/// (V, 9, A, 10, R, D, 8, 7) en TA, l'ordre naturel (A, 10, R, D, V, 9, 8, 7) en SA. Une
+/// carte est **maîtresse** quand aucune carte encore cachée de sa couleur ne la bat.
+///
+/// - Entame : encaisser une maîtresse (de préférence là où il reste des cartes à prendre,
+///   la plus riche en points), sinon la plus faible carte de la couleur la plus longue.
+/// - Fournir : partenaire maître et sûr de le rester → la carte la plus chère ; sinon prendre
+///   avec la plus faible carte qui gagne à coup sûr, la plus faible qui gagne en dernier
+///   joueur, ou céder la carte la moins chère.
+/// - Défausser : partenaire maître et sûr → la carte la plus chère hors maîtresses ; sinon
+///   la moins chère, hors maîtresses si possible.
+///
+/// Sert aussi au rollout heuristique et à maxi dans ces deux modes, qui supposent un atout
+/// couleur : il n'y lit que la main du joueur au trait.
+pub fn all_or_no_trump_play_action(state: &GameState) -> u8 {
+    let legal = crate::play::legal_plays(state);
+    if legal.count_ones() == 1 {
+        return legal.trailing_zeros() as u8;
+    }
+    all_or_no_trump_play(state, legal)
+}
+
+fn all_or_no_trump_play(state: &GameState, legal: CardSet) -> u8 {
+    debug_assert!(state.contract.trump >= TRUMP_ALL);
+    let order = ModeOrder { all_trump: state.contract.trump == TRUMP_ALL };
+    let ct = state.contract.contract_type();
+    let player = state.current_player;
+    let hidden = ALL_CARDS & !state.hands[player as usize] & !state.played_cards;
+    // Une carte est maîtresse si aucune carte cachée de sa couleur ne la bat.
+    let master = |card: Card| hidden & order.stronger(card) == 0;
+
+    if state.trick_count == 0 {
+        return all_or_no_trump_lead(order, ct, legal, hidden, &master);
+    }
+
+    let lead_suit = card_suit(state.current_trick[state.trick_lead as usize]);
+    let leader = lead_suit_leader(state);
+    let best = state.current_trick[leader as usize];
+    let partner_leads = leader == GameState::partner(player);
+    // Un adversaire qui joue après nous peut-il encore battre `card` ? Il lui faut une carte
+    // cachée plus forte de la couleur demandée, et ne pas y être connu vide.
+    let opponent_after_can_beat = |card: Card| {
+        hidden & order.stronger(card) != 0
+            && (1..4 - state.trick_count).any(|k| {
+                let seat = (player + k) % 4;
+                GameState::player_team(seat) != GameState::player_team(player)
+                    && state.voids[seat as usize] & (1 << lead_suit as u8) == 0
+            })
+    };
+    let partner_safe = partner_leads && !opponent_after_can_beat(best);
+
+    let in_lead = cards_in_suit(legal, lead_suit);
+    if in_lead != 0 {
+        if partner_safe {
+            return highest_point_card(in_lead, ct);
+        }
+        let winners = CardIter(in_lead).filter(|&c| order.beats(c, best)).fold(0, |a, c| a | card_to_bit(c));
+        let sure = CardIter(winners).filter(|&c| !opponent_after_can_beat(c)).fold(0, |a, c| a | card_to_bit(c));
+        if sure != 0 {
+            return order.weakest(sure);
+        }
+        if winners == in_lead {
+            // TA : il faut monter, sans être sûr de gagner.
+            return order.weakest(in_lead);
+        }
+        return lowest_point_card(in_lead, ct);
+    }
+
+    // Défausse : on garde ses maîtresses autant que possible.
+    let masters = CardIter(legal).filter(|&c| master(c)).fold(0, |a, c| a | card_to_bit(c));
+    let spare = if legal & !masters != 0 { legal & !masters } else { legal };
+    if partner_safe {
+        highest_point_card(spare, ct)
+    } else {
+        lowest_point_card(spare, ct)
+    }
+}
+
+fn all_or_no_trump_lead(
+    order: ModeOrder,
+    ct: ContractType,
+    legal: CardSet,
+    hidden: CardSet,
+    master: &dyn Fn(Card) -> bool,
+) -> u8 {
+    // 1. Une maîtresse : d'abord là où il reste des cartes cachées à prendre, puis la plus
+    //    riche en points.
+    let mut best_master = None;
+    let mut best_key = (false, 0u8);
+    for &suit in &ALL_SUITS {
+        let in_suit = cards_in_suit(legal, suit);
+        if in_suit == 0 {
+            continue;
+        }
+        let top = order.strongest(in_suit);
+        if master(top) {
+            let key = (cards_in_suit(hidden, suit) != 0, card_points(top, ct));
+            if best_master.is_none() || key > best_key {
+                best_master = Some(top);
+                best_key = key;
+            }
+        }
+    }
+    if let Some(card) = best_master {
+        return card;
+    }
+    // 2. La plus faible carte de la couleur la plus longue.
+    let mut best_suit = cards_in_suit(legal, ALL_SUITS[0]);
+    for &suit in &ALL_SUITS[1..] {
+        let in_suit = cards_in_suit(legal, suit);
+        if in_suit.count_ones() > best_suit.count_ones() {
+            best_suit = in_suit;
+        }
+    }
+    order.weakest(best_suit)
+}
+
+/// Ordre des cartes d'une couleur en TA (celui de l'atout) ou en SA (l'ordre naturel).
+#[derive(Clone, Copy)]
+struct ModeOrder {
+    all_trump: bool,
+}
+
+impl ModeOrder {
+    fn strength(self, card: Card) -> u8 {
+        let rank = card_rank(card);
+        if self.all_trump { TRUMP_STRENGTH[rank as usize] } else { rank }
+    }
+
+    /// `card` bat `other` : même couleur et plus forte.
+    fn beats(self, card: Card, other: Card) -> bool {
+        card_suit(card) == card_suit(other) && self.strength(card) > self.strength(other)
+    }
+
+    /// Les cartes de la couleur de `card` plus fortes qu'elle.
+    fn stronger(self, card: Card) -> CardSet {
+        let rank = card_rank(card);
+        let ranks = if self.all_trump {
+            HIGHER_TRUMP_MASK[rank as usize]
+        } else {
+            (0xFFu32 << (rank + 1)) as u8
+        };
+        (ranks as CardSet) << SUIT_SHIFT[card_suit(card) as usize]
+    }
+
+    fn weakest(self, set: CardSet) -> Card {
+        debug_assert!(set != 0);
+        CardIter(set).min_by_key(|&c| self.strength(c)).expect("ensemble non vide")
+    }
+
+    fn strongest(self, set: CardSet) -> Card {
+        debug_assert!(set != 0);
+        CardIter(set).max_by_key(|&c| self.strength(c)).expect("ensemble non vide")
+    }
 }

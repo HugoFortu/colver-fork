@@ -218,6 +218,10 @@ pub fn heuristic_play_action(state: &GameState) -> u8 {
     if count == 1 {
         return legal32.trailing_zeros() as u8;
     }
+    // Tout-atout et sans-atout (TRU-07) : la logique ci-dessous suppose un atout couleur.
+    if state.contract.trump >= crate::state::TRUMP_ALL {
+        return crate::rule_player::all_or_no_trump_play_action(state);
+    }
 
     let player = state.current_player;
     let trump_suit = state.contract.trump_suit();

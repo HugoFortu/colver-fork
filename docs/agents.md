@@ -162,16 +162,26 @@ partner's trick from the declarer's. A bot that announces the générale needs a
 that decides in v2 and an evaluation threshold (for instance the share of sampled
 worlds where `generale::declarer_takes_all` holds); neither exists yet.
 
-**All-trump and no-trump (TRU-04).** Humans can bid TA and SA through the session
-(v2 schema) when the profile allows them; no bot can yet. Engine bidders read
-`last_bid_suit` as a suit (0–3) and card play assumes a colour trump, so in a
-position whose highest bid or contract is TA/SA, `colver_session::Bot::decide`
-does not consult its players: it passes, then plays its first legal card
-(`FirstLegal(NoPrimary)`), and the players observe nothing of that position.
-Since TRU-05 the DD solver and IS-DD with uniform worlds are exact under TA/SA
-(the solver is checked against brute force), but the heuristic fallback player
-(`rule_player`), the rollout policies and the card beliefs still assume a colour
-trump, so the guard stays. TRU-06 covers TA/SA bidding.
+**All-trump and no-trump (TRU-04, TRU-05, TRU-07).** Humans can bid TA and SA through
+the session (v2 schema) when the profile allows them; no bot can yet. Engine bidders
+read `last_bid_suit` as a suit (0–3), so while the highest bid is TA/SA,
+`colver_session::Bot::decide` does not consult its players: it passes
+(`FirstLegal(NoPrimary)`), and the players observe nothing of those bids. TRU-06
+covers TA/SA bidding.
+
+Card play of a TA/SA contract goes to the primary player. The DD solver and IS-DD are
+exact there (TRU-05, checked against brute force). The heuristic players
+(`rule_player::rule_play_action`, `rollout::heuristic_play_action`,
+`maxi::maxi_play_action`) share one hidden-information TA/SA policy,
+`rule_player::all_or_no_trump_play_action`: cash a master card, otherwise lead the
+weakest card of the longest suit; give points to a partner who is sure to win;
+otherwise take with the weakest sure winner, or duck cheaply. The beliefs
+(`CardBeliefs`, `BeliefState`) take their hard facts from `play::play_deduction`,
+which in TA adds `lead_ceiling`: following under the best card of the led suit
+proves there is no stronger card in that suit, since the player had to overtake.
+Soft inferences, which were written for a colour trump, are skipped in TA/SA, and so
+is reading a coinche over a TA/SA bid as a suit. `game_replay::TrumpCeilingTracker`
+(playgen training only, refused under house rules) does not track the TA ceiling.
 
 ## Paired arena
 
