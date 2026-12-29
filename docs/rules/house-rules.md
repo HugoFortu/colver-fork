@@ -170,7 +170,7 @@ Tests complémentaires : annonces tierces de même force dans chaque équipe san
 
 ## 9. Arbitrages
 
-Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directement par le propriétaire. ARB-01 à ARB-09 ont été résolus le 21 décembre 2026 par la politique de repli du §1.1 : chaque ligne indique la source retenue. Ils restent révisables par le propriétaire ; les lignes marquées ⚠ sont celles où le choix est le moins appuyé ou s'écarte d'une source.
+Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directement par le propriétaire ; ARB-14 a été ajouté par la politique de repli (ANN-02). ARB-01 à ARB-09 ont été résolus le 21 décembre 2026 par la politique de repli du §1.1 : chaque ligne indique la source retenue. Ils restent révisables par le propriétaire ; les lignes marquées ⚠ sont celles où le choix est le moins appuyé ou s'écarte d'une source.
 
 | ID | Décision | Source |
 |---|---|---|
@@ -187,6 +187,7 @@ Tous les arbitrages sont résolus. ARB-10 à ARB-13 ont été tranchés directem
 | ARB-11 | La générale clôt immédiatement les enchères. | Propriétaire |
 | ARB-12 | Aucun plafond de score par donne. | Propriétaire |
 | ARB-13 | Fork assumé : `master` est la ligne principale du fork et conserve l'historique upstream ; travail sur branches thématiques fusionnées par PR ; correctifs upstream repris au cas par cas. | Propriétaire |
+| ARB-14 | Entre deux carrés de même valeur, le plus fort est celui du rang le plus haut dans l'ordre hors atout A > 10 > R > D > V > 9 : à l'atout couleur et en TA, A > 10 > R > D (les carrés à 100) ; en SA, R > D > V > 9. | Politique de repli, niveau 1 (cohérence) : le §5 écrit « carré A > 10 > R > D », qui est l'ordre hors atout du §2, et le §2 donne ce même ordre au SA. Aucune source de `docs/rules-survey/` ne traite l'ordre des carrés à 100 en SA. Ajouté par ANN-02 le 29/12/2026. |
 
 ### 9.1 Fixtures complémentaires issues de ces arbitrages
 

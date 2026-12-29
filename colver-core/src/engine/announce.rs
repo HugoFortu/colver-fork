@@ -14,11 +14,21 @@
 //! contient (valeur, puis hauteur), et chaque joueur n'annonce que sa meilleure combinaison
 //! (ARB-03) : la lire en entier ne change aucun résultat.
 //!
-//! La belote n'est pas une annonce (§6). La comparaison des combinaisons et leur attribution
-//! sont l'affaire d'ANN-02.
+//! La belote n'est pas une annonce (§6).
+//!
+//! **Comparaison** (ANN-02, §5) : la valeur d'abord ; à valeur égale (100), un carré bat une
+//! suite ; entre carrés, le rang le plus haut dans l'ordre hors atout A > 10 > R > D > V > 9
+//! (ARB-14) ; entre suites, la plus haute carte dans l'ordre naturel, puis, à l'atout
+//! couleur, la suite d'atout. La longueur (5 à 8) ne départage pas ; en TA et SA, aucune
+//! couleur n'a la priorité.
+//!
+//! **Attribution** (§5) : le camp qui a la meilleure annonce strictement valide toutes les
+//! siennes, l'autre aucune. À égalité des meilleures, seules les annonces de cette force
+//! maximale sont retenues, dans les deux camps ; les plus faibles sont perdues.
 
 use crate::card::*;
 use crate::state::TRUMP_NONE;
+use std::cmp::Ordering;
 
 /// Position d'un rang moteur (0 = 7 … 7 = A, ordre de force hors atout sauf le 10) dans
 /// l'ordre naturel des suites : 7 8 9 10 V D R A.
@@ -69,6 +79,70 @@ impl Combination {
             Combination::Square { rank } => ALL_SUITS.iter().fold(0, |set, &s| set | card_to_bit(make_card(s, rank))),
         }
     }
+}
+
+impl Combination {
+    /// Clé de force, comparable entre deux combinaisons sous le même atout : valeur, carré
+    /// avant suite, hauteur (rang hors atout pour un carré, ordre naturel pour une suite),
+    /// suite d'atout à l'atout couleur.
+    fn strength(self, trump: u8) -> (u16, u8, u8, u8) {
+        let points = self.points(trump);
+        match self {
+            // Le rang moteur est déjà l'ordre hors atout : 9 < V < D < R < 10 < A.
+            Combination::Square { rank } => (points, 1, rank, 0),
+            Combination::Run { suit, top, .. } => (points, 0, NATURAL[top as usize], u8::from(suit as u8 == trump)),
+        }
+    }
+
+    /// Compare deux combinaisons sous l'atout `trump` (0–3, `TRUMP_ALL`, `TRUMP_NONE`).
+    /// `Equal` ne se produit qu'entre deux suites de même valeur et même hauteur, aucune
+    /// d'atout.
+    pub fn compare(self, other: Combination, trump: u8) -> Ordering {
+        self.strength(trump).cmp(&other.strength(trump))
+    }
+}
+
+/// Meilleure combinaison d'une main sous l'atout `trump`, celle qu'un joueur annonce
+/// (ARB-03 : entre combinaisons de même force, n'importe laquelle, le résultat est le même).
+pub fn best(hand: CardSet, trump: u8) -> Option<Combination> {
+    combinations(hand).iter().max_by(|a, b| a.compare(*b, trump))
+}
+
+/// Ce que la comparaison des annonces déclarées retient.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Attribution {
+    /// Annonce retenue, par siège.
+    pub retained: [bool; 4],
+    /// Points d'annonces retenus, par camp (`siège % 2`) : le A du barème.
+    pub points: [u16; 2],
+}
+
+/// Attribution des annonces déclarées (une au plus par siège, ARB-03) sous l'atout `trump`.
+pub fn attribute(declared: [Option<Combination>; 4], trump: u8) -> Attribution {
+    let mut out = Attribution::default();
+    let best_of = |team: usize| {
+        (0..4).filter(|s| s % 2 == team).filter_map(|s| declared[s]).max_by(|a, b| a.compare(*b, trump))
+    };
+    let keep = |seat: usize, c: Combination| match (best_of(0), best_of(1)) {
+        (Some(a), Some(b)) => match a.compare(b, trump) {
+            Ordering::Greater => seat % 2 == 0,
+            Ordering::Less => seat % 2 == 1,
+            // Égalité : seules les annonces de la force maximale.
+            Ordering::Equal => c.compare(a, trump) == Ordering::Equal,
+        },
+        (Some(_), None) => seat % 2 == 0,
+        (None, Some(_)) => seat % 2 == 1,
+        (None, None) => false,
+    };
+    for (seat, c) in declared.iter().enumerate() {
+        if let Some(c) = *c {
+            if keep(seat, c) {
+                out.retained[seat] = true;
+                out.points[seat % 2] += c.points(trump);
+            }
+        }
+    }
+    out
 }
 
 /// Combinaisons d'une main : au plus deux suites (8 cartes) et deux carrés.
@@ -245,5 +319,87 @@ mod tests {
             }
         }
         assert!(kinds[0] > 20_000 && kinds[1] > 100, "{kinds:?}");
+    }
+
+    fn run(suit: Suit, len: u8, top: u8) -> Option<Combination> {
+        Some(Combination::Run { suit, len, top })
+    }
+
+    fn square(rank: u8) -> Option<Combination> {
+        Some(Combination::Square { rank })
+    }
+
+    const KING: u8 = 5;
+    const QUEEN: u8 = 4;
+
+    /// Tests complémentaires du §8.
+    #[test]
+    fn rulebook_attributions() {
+        // Tierces de même force dans chaque camp, sans annonce supérieure : 20/20 en SA, en
+        // TA et à un atout que ni l'une ni l'autre n'est ; à l'atout de l'une, elle seule.
+        let tierces = [run(Suit::Spades, 3, KING), run(Suit::Hearts, 3, KING), None, None];
+        for trump in [TRUMP_NONE, TRUMP_ALL, 2, 3] {
+            assert_eq!(attribute(tierces, trump).points, [20, 20], "atout {trump}");
+        }
+        assert_eq!(attribute(tierces, 0), Attribution { retained: [true, false, false, false], points: [20, 0] });
+        // Deux cents égaux, tierce inférieure chez un partenaire : 100/100, tierce perdue.
+        let cents = [run(Suit::Spades, 5, ACE), run(Suit::Hearts, 5, ACE), run(Suit::Diamonds, 3, QUEEN), None];
+        assert_eq!(attribute(cents, TRUMP_NONE), Attribution { retained: [true, true, false, false], points: [100, 100] });
+        // Suites longue et courte à hauteur égale : la longueur ne départage pas.
+        let long_short = [run(Suit::Spades, 6, ACE), run(Suit::Hearts, 5, ACE), None, None];
+        assert_eq!(attribute(long_short, TRUMP_NONE).points, [100, 100]);
+        assert_eq!(attribute(long_short, 3).points, [100, 100]);
+    }
+
+    /// Un camp strictement meilleur valide toutes ses annonces, même plus faibles que celle
+    /// de l'adversaire ; l'autre camp ne marque rien.
+    #[test]
+    fn the_strictly_best_team_keeps_all_its_announcements() {
+        // Nord carré de valets (200), Sud tierce (20), Est cinquante (50).
+        let declared = [square(JACK), run(Suit::Hearts, 4, ACE), run(Suit::Spades, 3, 2), None];
+        let a = attribute(declared, 0);
+        assert_eq!(a, Attribution { retained: [true, false, true, false], points: [220, 0] });
+        // Sans annonce en face, tout est retenu ; sans annonce du tout, rien.
+        assert_eq!(attribute([None, run(Suit::Clubs, 3, KING), None, run(Suit::Spades, 4, ACE)], 0).points, [0, 70]);
+        assert_eq!(attribute([None; 4], 0), Attribution::default());
+    }
+
+    /// Hiérarchie : valeur, carré > suite à 100, rang des carrés (ARB-14), hauteur naturelle
+    /// des suites, suite d'atout.
+    #[test]
+    fn hierarchy_of_combinations() {
+        let c = |x: Option<Combination>| x.unwrap();
+        // Valeur d'abord : cinquante > tierce même plus haute.
+        assert_eq!(c(run(Suit::Spades, 4, 2)).compare(c(run(Suit::Hearts, 3, ACE)), 0), Ordering::Greater);
+        // Carré à 100 > cent, à l'atout couleur comme en SA.
+        for trump in [0, TRUMP_ALL, TRUMP_NONE] {
+            assert_eq!(c(square(QUEEN)).compare(c(run(Suit::Spades, 8, ACE)), trump), Ordering::Greater, "atout {trump}");
+        }
+        // ARB-14 : couleur et TA, A > 10 > R > D ; SA, R > D > V > 9.
+        for trump in [1, TRUMP_ALL] {
+            assert_eq!(c(square(ACE)).compare(c(square(TEN)), trump), Ordering::Greater);
+            assert_eq!(c(square(TEN)).compare(c(square(KING)), trump), Ordering::Greater);
+            assert_eq!(c(square(KING)).compare(c(square(QUEEN)), trump), Ordering::Greater);
+        }
+        assert_eq!(c(square(KING)).compare(c(square(QUEEN)), TRUMP_NONE), Ordering::Greater);
+        assert_eq!(c(square(QUEEN)).compare(c(square(JACK)), TRUMP_NONE), Ordering::Greater);
+        assert_eq!(c(square(JACK)).compare(c(square(2)), TRUMP_NONE), Ordering::Greater);
+        // Mais la valeur prime : carré de valets (200) > carré d'as (100) à l'atout couleur.
+        assert_eq!(c(square(JACK)).compare(c(square(ACE)), 0), Ordering::Greater);
+        assert_eq!(c(square(ACE)).compare(c(square(JACK)), TRUMP_NONE), Ordering::Greater);
+        // Hauteur naturelle : tierce au valet (9 10 V) > tierce au 10 (8 9 10).
+        assert_eq!(c(run(Suit::Spades, 3, JACK)).compare(c(run(Suit::Hearts, 3, TEN)), TRUMP_NONE), Ordering::Greater);
+        // Suite d'atout à hauteur égale.
+        assert_eq!(c(run(Suit::Clubs, 3, KING)).compare(c(run(Suit::Hearts, 3, KING)), 3), Ordering::Greater);
+        assert_eq!(c(run(Suit::Clubs, 3, KING)).compare(c(run(Suit::Hearts, 3, KING)), TRUMP_ALL), Ordering::Equal);
+        // L'annonce d'une main est sa meilleure combinaison. Carré de 9 et cent au roi
+        // (9 10 V D R ♦) : le carré, à 150 à l'atout couleur, et encore en SA, où il ne vaut
+        // plus que 100 mais bat le cent.
+        let h = hand(&[2, 10, 18, 26, 19, 20, 21, 22]);
+        assert_eq!(combinations(h).iter().collect::<Vec<_>>(), vec![run(Suit::Diamonds, 5, KING).unwrap(), square(2).unwrap()]);
+        assert_eq!(best(h, 0), square(2));
+        assert_eq!(best(h, TRUMP_NONE), square(2));
+        assert_eq!(square(2).unwrap().points(TRUMP_NONE), 100);
+        assert_eq!(best(hand(&[0, 2, 4, 6, 9, 13, 17, 29]), 0), None);
     }
 }

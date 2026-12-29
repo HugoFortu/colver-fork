@@ -108,8 +108,10 @@ temporalité et l'information (machine d'état, vues, déterminisation, observat
 
 **ANN-01** : `engine/announce.rs` détecte les combinaisons d'une main. Suites maximales sur l'ordre
 naturel (7 8 9 10 V D R A), carrés de 9 à A (7 et 8 interdits), chevauchements permis, barème des
-carrés par mode (ARB-02). Restent la comparaison et l'attribution (ANN-02), la phase de déclaration
-(ANN-03), le score (ANN-04), les bots et la recherche (ANN-05).
+carrés par mode (ARB-02). **ANN-02** : `Combination::compare`, `best` et `attribute` (hiérarchie du
+§5, ARB-14 pour l'ordre des carrés à 100, attribution au camp strictement meilleur ou aux seules
+annonces maximales à égalité). Restent la phase de déclaration (ANN-03), le score (ANN-04), les bots
+et la recherche (ANN-05).
 
 ### 2.5 Belote
 
