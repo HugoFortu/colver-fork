@@ -202,7 +202,30 @@ pub(crate) fn best_trump_rank_on_trick(state: &GameState, suit: Suit) -> Option<
     best
 }
 
+/// Tout-atout et sans-atout : siège qui mène le pli en cours (au moins une carte posée).
+/// Seule la couleur demandée gagne, dans l'ordre de l'atout en TA, l'ordre naturel en SA.
+pub(crate) fn lead_suit_leader(state: &GameState) -> u8 {
+    debug_assert!(state.contract.trump >= TRUMP_ALL && state.trick_count > 0);
+    let all_trump = state.contract.trump == TRUMP_ALL;
+    let strength = |card: Card| {
+        let rank = card_rank(card);
+        if all_trump { TRUMP_STRENGTH[rank as usize] } else { rank }
+    };
+    let lead = state.trick_lead;
+    let lead_suit = card_suit(state.current_trick[lead as usize]);
+    let mut best = lead;
+    for i in 1..state.trick_count {
+        let seat = (lead + i) % 4;
+        let card = state.current_trick[seat as usize];
+        if card_suit(card) == lead_suit && strength(card) > strength(state.current_trick[best as usize]) {
+            best = seat;
+        }
+    }
+    best
+}
+
 /// Check if the current player's partner is currently winning the trick.
+/// Atout couleur seulement : en TA/SA, voir [`lead_suit_leader`].
 pub(crate) fn partner_is_master(state: &GameState) -> bool {
     if state.trick_count < 2 {
         return false; // Partner hasn't played yet (or only lead played)
@@ -270,12 +293,20 @@ pub struct PlayDeduction {
     pub voids: u8,
     /// Le joueur n'a aucun atout plus fort que celui de ce rang (plus haut atout du pli).
     pub trump_ceiling: Option<u8>,
+    /// Tout-atout (TRU-07) : le joueur n'a, dans la couleur demandée, aucune carte plus forte
+    /// (ordre de l'atout) que celle de ce rang, la plus forte du pli dans cette couleur.
+    pub lead_ceiling: Option<u8>,
 }
 
 impl PlayDeduction {
     /// Rangs d'atout exclus par le plafond, au format de [`HIGHER_TRUMP_MASK`].
     pub fn absent_trump_ranks(&self) -> u8 {
         self.trump_ceiling.map_or(0, |r| HIGHER_TRUMP_MASK[r as usize])
+    }
+
+    /// Rangs de la couleur demandée exclus par `lead_ceiling`, au même format.
+    pub fn absent_lead_ranks(&self) -> u8 {
+        self.lead_ceiling.map_or(0, |r| HIGHER_TRUMP_MASK[r as usize])
     }
 }
 
@@ -301,11 +332,14 @@ pub fn play_deduction(state: &GameState, card: Card) -> PlayDeduction {
     }
     let lead_suit = card_suit(state.current_trick[state.trick_lead as usize]);
     if state.contract.trump >= TRUMP_ALL {
-        // TA/SA (TRU-02) : seul le vide dans la couleur demandée. En TA, fournir sous la
-        // plus forte carte du pli dirait aussi « rien de plus fort dans cette couleur » ;
-        // `trump_ceiling` ne vaut que pour l'atout couleur, ce plafond attend TRU-05.
+        // TA/SA (TRU-02, TRU-07) : défausser dit le vide dans la couleur demandée. En TA,
+        // fournir sous la plus forte carte de cette couleur dit « rien de plus fort dans
+        // cette couleur », puisqu'il fallait monter, partenaire compris. En SA, rien.
         if card_suit(card) != lead_suit {
             d.voids |= 1 << (lead_suit as u8);
+        } else if state.contract.trump == TRUMP_ALL {
+            d.lead_ceiling = best_trump_rank_on_trick(state, lead_suit)
+                .filter(|&b| TRUMP_STRENGTH[card_rank(card) as usize] < TRUMP_STRENGTH[b as usize]);
         }
         return d;
     }
@@ -1379,40 +1413,40 @@ mod tests {
                 &[15, 8, 0], // Ouest A♥, Nord 7♥, Est 7♠ (coupe, maître)
                 &[20, 28],
                 20,
-                PlayDeduction { voids: 0b0010, trump_ceiling: Some(0) },
-                PlayDeduction { voids: 0b0011, trump_ceiling: None },
+                PlayDeduction { voids: 0b0010, trump_ceiling: Some(0), lead_ceiling: None },
+                PlayDeduction { voids: 0b0011, trump_ceiling: None, lead_ceiling: None },
             ),
             (
                 "personne n'a coupé, Sud défausse : plus d'atout dans les deux",
                 &[15, 9, 10], // Ouest A♥ maître, Nord 8♥, Est 9♥
                 &[20, 28],
                 20,
-                PlayDeduction { voids: 0b0011, trump_ceiling: None },
-                PlayDeduction { voids: 0b0011, trump_ceiling: None },
+                PlayDeduction { voids: 0b0011, trump_ceiling: None, lead_ceiling: None },
+                PlayDeduction { voids: 0b0011, trump_ceiling: None, lead_ceiling: None },
             ),
             (
                 "partenaire maître par la coupe, Sud coupe sous lui : plafond chez toi seulement",
                 &[15, 6, 9], // Ouest A♥, Nord 10♠ (maître), Est 8♥
                 &[0, 20],
                 0,
-                PlayDeduction { voids: 0b0010, trump_ceiling: None },
-                PlayDeduction { voids: 0b0010, trump_ceiling: Some(6) },
+                PlayDeduction { voids: 0b0010, trump_ceiling: None, lead_ceiling: None },
+                PlayDeduction { voids: 0b0010, trump_ceiling: Some(6), lead_ceiling: None },
             ),
             (
                 "partenaire maître, Sud défausse : seulement la couleur demandée",
                 &[9, 15, 10], // Ouest 8♥, Nord A♥ (maître), Est 9♥
                 &[0, 20],
                 20,
-                PlayDeduction { voids: 0b0010, trump_ceiling: None },
-                PlayDeduction { voids: 0b0010, trump_ceiling: None },
+                PlayDeduction { voids: 0b0010, trump_ceiling: None, lead_ceiling: None },
+                PlayDeduction { voids: 0b0010, trump_ceiling: None, lead_ceiling: None },
             ),
             (
                 "atout demandé, Sud ne monte pas : plafond dans les deux",
                 &[2, 0, 1], // Ouest 9♠, Nord 7♠, Est 8♠
                 &[4, 20],
                 4,
-                PlayDeduction { voids: 0, trump_ceiling: Some(2) },
-                PlayDeduction { voids: 0, trump_ceiling: Some(2) },
+                PlayDeduction { voids: 0, trump_ceiling: Some(2), lead_ceiling: None },
+                PlayDeduction { voids: 0, trump_ceiling: Some(2), lead_ceiling: None },
             ),
             ("Sud fournit à la couleur : rien", &[9], &[15, 0], 15, none, none),
         ];
@@ -1802,5 +1836,52 @@ mod tests {
             }
         }
         assert!(facts_seen > 1000, "{facts_seen}");
+    }
+
+    /// TRU-07 : ce que la légalité TA/SA apprend à tous. En TA, fournir sous la plus forte
+    /// carte de la couleur demandée dit « rien de plus fort dans cette couleur », puisqu'il
+    /// fallait monter (§4) ; en SA, rien (pas d'obligation de monter). Dans les deux modes,
+    /// défausser dit le vide dans la couleur demandée, et rien sur les autres couleurs.
+    #[test]
+    fn all_trump_and_no_trump_play_deductions() {
+        let house = house_coinche();
+        let deduce = |trump: u8, trick: &[Card], hand: &[Card], card: Card| {
+            let mut state = south_to_play(trick, hand);
+            state.ruleset = house;
+            state.contract.trump = trump;
+            assert_ne!(legal_plays(&state) & card_to_bit(card), 0, "coup illégal");
+            play_deduction(&state, card)
+        };
+        let ceiling = |rank| PlayDeduction { lead_ceiling: Some(rank), ..PlayDeduction::default() };
+        // TA, Ouest 9♠, Nord 7♠, Est 8♠ ; Sud fournit la D♠ : pas de V♠ (seul plus fort que le 9).
+        assert_eq!(deduce(TRUMP_ALL, &[2, 0, 1], &[4, 5, 15], 4), ceiling(2));
+        // TA, Est 10♦ ; Sud fournit le 7♦ faute de mieux : ni 9♦, ni V♦, ni A♦.
+        assert_eq!(deduce(TRUMP_ALL, &[22], &[16, 12], 16), ceiling(6));
+        assert_eq!(ceiling(6).absent_lead_ranks(), 0x8C);
+        // TA, Sud monte : rien appris.
+        assert_eq!(deduce(TRUMP_ALL, &[22], &[16, 18, 19, 23, 12], 19), PlayDeduction::default());
+        // SA, Sud fournit sous le roi : rien appris.
+        assert_eq!(deduce(TRUMP_NONE, &[13, 8, 9], &[15, 12, 5], 12), PlayDeduction::default());
+        // Défausse : vide à cœur seulement.
+        for trump in [TRUMP_ALL, TRUMP_NONE] {
+            let void = PlayDeduction { voids: 1 << 1, ..PlayDeduction::default() };
+            assert_eq!(deduce(trump, &[15, 8, 9], &[3, 18, 29], 3), void);
+        }
+        // L'entame n'apprend rien.
+        let mut lead = make_playing_state(TRUMP_ALL, [0, cards(&[0, 5]), 0, 0]);
+        lead.ruleset = house;
+        assert_eq!(play_deduction(&lead, 0), PlayDeduction::default());
+    }
+
+    /// TRU-07 : en TA/SA, seule la couleur demandée mène le pli, dans l'ordre de l'atout en
+    /// TA et l'ordre naturel en SA.
+    #[test]
+    fn lead_suit_leader_follows_all_trump_and_no_trump_order() {
+        // Ouest entame le 10♥, Nord met le 9♥, Est défausse l'A♠.
+        let mut state = south_to_play(&[14, 10, 7], &[8]);
+        state.contract.trump = TRUMP_ALL;
+        assert_eq!(lead_suit_leader(&state), 0, "TA : 9♥ > 10♥, l'A♠ ne coupe pas");
+        state.contract.trump = TRUMP_NONE;
+        assert_eq!(lead_suit_leader(&state), 3, "SA : 10♥ > 9♥");
     }
 }
