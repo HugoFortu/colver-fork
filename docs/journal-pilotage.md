@@ -184,9 +184,12 @@ dans la branche du ticket suivant.
   deux profils (§1, §1.2, §7.3, ARB-08) et que la classique se joue traditionnellement avec
   annonces, souvent retirées en concours. Décision du propriétaire (29/12/2026) : **on garde**
   `house_classic_announcements`. La fusion de la PR #40 attendait cette réponse.
+- PR #40 : CI verte au premier passage (« Rust — check & tests » 7 min 32 s, « La roue se
+  construit » 1 min 10 s), fusionnée le 29/12/2026 (7ba68b9).
 
 ### X-01 · CFN v2
-- Branche `feat/cfn-v2`, partie de CLA-04 (PR #40) avant sa fusion.
+- Branche `feat/cfn-v2`, partie de CLA-04 (PR #40) avant sa fusion, rebasée ensuite sur
+  `master` sans conflit.
 - Choix technique, sans règle de jeu : la v2 enregistre la donne entière (règles, donne,
   retourne, toutes les actions) et la rejoue, faute d'historique des enchères dans l'état.
   `GameState::from_cfn` reste en v1 : la liaison Python ne lit pas la v2, pour ne pas charger
