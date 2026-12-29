@@ -343,12 +343,33 @@ impl fmt::Display for ScoringError {
 impl std::error::Error for ScoringError {}
 
 /// Marque une donne selon une politique.
+///
+/// Sous tes règles, une donne annulée (sans contrat, `ContractKind::Points(0)`) ne marque
+/// rien (§7.4). `upstream_legacy` la traitait déjà ainsi, dans son propre barème.
 pub fn score_deal(policy: ScoringPolicy, outcome: &DealOutcome) -> Result<ScoreBreakdown, ScoringError> {
+    if policy != ScoringPolicy::Legacy && outcome.contract.kind == ContractKind::Points(0) {
+        return Ok(voided(outcome));
+    }
     match policy {
         ScoringPolicy::Legacy => legacy_score(outcome),
         ScoringPolicy::Coinche => coinche_score(outcome),
         ScoringPolicy::Contree => contree_score(outcome),
         ScoringPolicy::Classic => classic_score(outcome),
+    }
+}
+
+/// Donne annulée : rien de crédité, aucun contrat.
+fn voided(o: &DealOutcome) -> ScoreBreakdown {
+    ScoreBreakdown {
+        trick_points: o.trick_points,
+        sweep: o.sweep,
+        made: false,
+        contract_value: 0,
+        multiplier: 1,
+        capot_bonus: [0, 0],
+        belote: [0, 0],
+        announcements: [0, 0],
+        credited: [0, 0],
     }
 }
 
@@ -1502,6 +1523,24 @@ mod tests {
         assert_eq!(Sweep::from_tricks_by_player([0, 0, 8, 0]), Sweep::Player(2));
         assert_eq!(Sweep::Player(3).team(), Some(1));
         assert_eq!(Sweep::None.team(), None);
+    }
+
+    /// §7.4 : « aucun score lors d'une donne annulée », sous chaque profil. Avant ce
+    /// correctif, la coinche de tes règles marquait [0, 162] (chute d'un contrat à 0) et la
+    /// classique refusait la donne.
+    #[test]
+    fn a_voided_deal_scores_nothing_under_every_profile() {
+        use crate::ruleset::RulesetId;
+        for id in [0u8, 8, 15, 16, 20, 24, 33] {
+            let mut s = GameState::new(0, [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000]);
+            s.ruleset = RulesetId::from_raw(id);
+            s.phase = Phase::Done;
+            let b = deal_breakdown(&s).unwrap_or_else(|e| panic!("règles {id} : {e}"));
+            assert_eq!(b.credited, [0, 0], "règles {id}");
+            // Le barème historique dit `made` sur une donne sans contrat ; inchangé.
+            assert_eq!(b.made, id == 0, "règles {id}");
+            assert_eq!(compute_deal_score(&s).scores, [0, 0]);
+        }
     }
 
     #[test]
