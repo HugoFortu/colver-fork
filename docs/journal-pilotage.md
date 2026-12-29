@@ -88,8 +88,12 @@ dans la branche du ticket suivant.
 - Tests locaux : moteur 503 réussis / 0 échec / 55 ignorés (corpus compris), session 73,
   `cargo check --workspace --all-targets` sans erreur.
 
+- PR #34 : CI verte (« Rust — check & tests », « La roue se construit »), fusionnée le
+  29/12/2026 (f1b8908).
+
 ### ANN-05 · Annonces, bots et recherche
-- Branche `feat/announcements-bots`, partie d'ANN-04 (PR #34) avant sa fusion.
+- Branche `feat/announcements-bots`, partie d'ANN-04 (PR #34) avant sa fusion ; rebasée sur
+  `master` après la fusion, sans conflit.
 - Tests locaux : moteur 505 réussis / 0 échec / 55 ignorés (corpus compris), session 73,
   `cargo check --workspace --all-targets` sans erreur.
 - Imprévu : `arena paired` forçait `announcements: false` pour les profils de tes règles. Ma
