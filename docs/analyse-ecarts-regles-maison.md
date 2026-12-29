@@ -266,6 +266,8 @@ Classés du plus invasif au moins invasif.
    de charger un modèle incompatible sans erreur. À remplacer par un manifeste pour tout nouveau format.
 9. **Formats CFN et `COLVGM02`** : ni profil, ni annonces, ni TA/SA (CFN n'accepte que `shdc`), ni
    historique d'enchères complet dans CFN. Extension versionnée nécessaire pour les fixtures de bout en bout.
+   **X-01** : CFN v2 (`cfn2 …`) enregistre la donne entière — profil et options, retourne, enchères,
+   déclarations, cartes — et la rejoue ; la v1 se lit sans changement. `COLVGM02` reste à étendre.
 
 ### Ce qui reste réutilisable tel quel
 
