@@ -35,4 +35,10 @@ dans la branche du ticket suivant.
 - Imprévu de périmètre : les bots, la boucle de l'arène et la session ne parlaient qu'au schéma
   d'enchères v1 (43 actions). Annoncer TA/SA demande de faire passer des indices v2 du joueur
   jusqu'à la boucle de match. Le travail est fait dans ce ticket, sans en créer un nouveau.
+- Tests locaux : moteur 491 réussis / 0 échec / 56 ignorés (corpus compris), session 69, tests
+  Python de la session 8.
+- Imprévu de test : la main « longue couleur à pique » d'un test valait aussi SA 110 (V9A10R♠ +
+  A♥), ce qui se défend ; remplacée par une main nettement couleur. Maxi annonçait 120 cœur avec
+  V9 secs et quatre valets : à montant égal, la couche choisit désormais TA/SA.
+- Mesure en arène rejouée sur le commit propre (bc633b6), résultats identiques au premier passage.
 
