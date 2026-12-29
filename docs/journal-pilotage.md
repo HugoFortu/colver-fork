@@ -210,6 +210,6 @@ dans la branche du ticket suivant.
 - Branche `feat/ml-01`, partie de `master` après la fusion de #41.
 - Installation de PyTorch 2.16.0 et NumPy 2.6.0 dans `.venv-train`, le seul usage du réseau.
 - Mesure surveillée de 5 minutes sous le harnais : état thermique resté normal, aucune pause, mémoire disponible jamais sous 39 %.
-- Imprévus : aucun, hors deux erreurs de mes propres tests corrigées avant le commit (découpage de variable sous zsh, attente fausse dans un test du CFN v2 la veille).
+- Imprévus : aucun, hors une erreur de mes propres commandes de test (découpage de variable sous zsh), corrigée avant le commit.
 - Rien n'est installé dans le système. L'agent `launchd` ne sera activé par le propriétaire qu'en ML-03, avec une première nuit d'1 h.
 
