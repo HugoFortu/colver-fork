@@ -205,6 +205,8 @@ impl DealOutcome {
     /// Le moteur compte le dix de der à 100 sur un capot (`state.points` à 252) ; la
     /// prime est retirée des points de plis et portée par `sweep`.
     ///
+    /// Les annonces sont celles que l'état a retenues (`GameState::retained_announcements`).
+    ///
     /// Le capot d'équipe vient de `tricks_won`. Il devient une générale
     /// (`Sweep::Player`) quand les gagnants mémorisés des plis (RUL-04) montrent qu'un
     /// joueur de ce camp les a tous faits — seulement si l'historique des huit plis est
@@ -227,12 +229,16 @@ impl DealOutcome {
             (Some(t), Some(seat)) if played && seat % 2 == t => Sweep::Player(seat),
             (Some(t), _) => Sweep::Team(t),
         };
-        DealOutcome::from_engine_points(
+        let mut outcome = DealOutcome::from_engine_points(
             ScoredContract::from_state(state),
             [state.points[0] as i16, state.points[1] as i16],
             sweep,
             belote_bonus(state),
-        )
+        );
+        // Annonces retenues à la fin du premier pli (ANN-03, ANN-04) ; toujours nulles hors
+        // profil à annonces.
+        outcome.announcements = state.retained_announcements().points.map(|p| p as i16);
+        outcome
     }
 
     /// Objectif d'une générale annoncée : le déclarant fait seul les huit plis (§3, T06).

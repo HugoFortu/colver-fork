@@ -305,7 +305,6 @@ fn house_fixtures_sco_01() {
 }
 
 #[test]
-#[ignore = "ANN-04 : score avec annonces"]
 fn house_fixtures_ann_04() {
     check_owned("ANN-04");
 }

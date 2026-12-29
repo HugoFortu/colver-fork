@@ -77,3 +77,14 @@ dans la branche du ticket suivant.
 - `GameState` passe de 88 à 92 octets (benchmark : donnes complètes environ +3 %, rollouts sur une
   donne fixe inchangés).
 
+- PR #33 : CI verte (« Rust — check & tests » 12 min 17 s, « La roue se construit » 58 s),
+  fusionnée le 29/12/2026 (0ddd7e0).
+
+### ANN-04 · Score avec annonces
+- Branche `feat/announcements-score`, partie d'ANN-03 (PR #33) avant sa fusion.
+- Constat : les formules avec annonces existaient depuis SCO-01 et S03, S04, S07, S21 passaient
+  déjà sur `score_deal`. Le ticket se réduit à faire lire les annonces retenues de l'état par
+  `DealOutcome::from_state`, plus des tests de bout en bout.
+- Tests locaux : moteur 503 réussis / 0 échec / 55 ignorés (corpus compris), session 73,
+  `cargo check --workspace --all-targets` sans erreur.
+
