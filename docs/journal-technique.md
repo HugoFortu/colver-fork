@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 530 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | CLA-04 |
+| `cargo test -p colver-core` | 536 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | X-01 |
 | `cargo test -p colver-session` | 81 passés, 0 échec | CLA-04 |
 
 ## Évolution de la baseline de `colver-core`
@@ -53,6 +53,7 @@ Les autres historiques ont leur propre fichier :
 | CLA-02 | 523 | 53 |
 | CLA-03 | 528 | 53 |
 | CLA-04 | 530 | 53 |
+| X-01 | 536 | 53 |
 
 ## Choix par ticket
 
@@ -366,4 +367,23 @@ Les autres historiques ont leur propre fichier :
 - **Capot de la défense** : donne arrangée où Est-Ouest ont les huit atouts et tous les maîtres, et où Nord prend au second tour une couleur qu'il n'a pas. Quel que soit le jeu (20 donnes au hasard), la défense fait les huit plis et marque 162 + 90, plus sa belote et ses annonces ; les annonces du preneur sont perdues.
 - **Session** : après la prise, chaque siège reçoit en privé ses annonces possibles ; au premier pli, les bots déclarent par la règle fixe (`default_declaration`), puis la donne se marque.
 - **Arène** : `arena paired --profile house_classic_announcements` (le profil a toujours les annonces) ; les deux bots de tes règles déclarent ce profil. Mesure (1 000 donnes appariées, graine 2026) : 0 faute sur 2 000 tables, P0 devance le secours de +21,4 points par donne, IC 95 % [18,6 ; 24,2] ; contrats réussis 92,3 % contre 77,7 % ; 306 tables passées, comme sans annonces (même heuristique de prise).
+
+### X-01 · CFN v2
+- **Forme retenue** (choix technique, aucune règle de jeu) : la v2 est l'**enregistrement d'une donne**, pas une photo de la position. Elle porte les règles, la donne initiale et toutes les actions, que le moteur rejoue par `step_v2`. L'état ne garde pas les enchères passées : une photo n'aurait pas pu les rendre. Rejouer donne aussi la légalité gratuitement : un fichier illégal est refusé à la lecture.
+- Format : `cfn2 <règles> <donneur>:<mains> <retourne> <actions>`.
+  - **Règles** : nom du profil et options du `RulesetId` (`house_coinche+atg`).
+  - **Retourne** : `<retourne>:<talon dans l'ordre>`, ou `-`.
+  - **Actions** séparées par `,` ou `/`. Jetons selon la phase : `p`, `x`, `xx`, `90h`, `120a`, `250s` (capot), `500n` (générale), `t`/`tc` (prise), `!-`/`!4J`/`!3Ah` (déclarations), `Ah` (cartes).
+  - Spécification complète dans l'en-tête de `engine/cfn_v2.rs`.
+- **API** : `cfn::DealRecord` (`deal`, `from_start`, `push`, `to_cfn2`, `from_cfn2`, `state`) et `cfn::read`, qui lit v1 et v2. `GameState::from_cfn`/`to_cfn` restent la v1 inchangée : la liaison Python (`Env.from_cfn`) ne lit donc pas la v2, et ne peut pas charger un état sous un profil de tes règles avant l'ouverture des profils.
+- **Fichier** : `engine/cfn_v2.rs`, sous-module de `cfn.rs` par `#[path]`, pour réutiliser ses lecteurs privés sans déplacer le module upstream. `CfnError` gagne trois variantes (règles, retourne, action), additives.
+- **Tests** :
+  - aller-retour à chaque action, sous les 13 identifiants de règles ; toutes les formes y passent (tout-atout, sans-atout, générale, coinche, surcoinche, annonces, second tour de prise) ;
+  - rejeu identique à la boucle de jeu, score compris ;
+  - v1 lue sans changement par `read` ;
+  - fixture écrite rejouée jusqu'au score : la donne de CLA-04, 0 contre 312 ;
+  - refus des chaînes malformées ou illégales.
+- **Reste hors du ticket** :
+  - le format binaire `COLVGM02` (`game_replay`) n'a toujours ni profil ni annonces ;
+  - l'écriture v1 d'une position tout-atout ou sans-atout panique encore, comme avant : la v2 la remplace.
 

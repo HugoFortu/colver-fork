@@ -178,3 +178,18 @@ dans la branche du ticket suivant.
   non commité, dont le code est identique au commit 74ddbd4 porté par la mesure.
 - Tests locaux : moteur 530 réussis / 0 échec / 53 ignorés (corpus compris), session 81,
   vérifications de la CI sans erreur.
+
+### Question du propriétaire sur CLA-04
+- « Il n'y a jamais d'annonces en belote classique, non ? » : rappel que tes règles prévoient les
+  deux profils (§1, §1.2, §7.3, ARB-08) et que la classique se joue traditionnellement avec
+  annonces, souvent retirées en concours. Décision du propriétaire (29/12/2026) : **on garde**
+  `house_classic_announcements`. La fusion de la PR #40 attendait cette réponse.
+
+### X-01 · CFN v2
+- Branche `feat/cfn-v2`, partie de CLA-04 (PR #40) avant sa fusion.
+- Choix technique, sans règle de jeu : la v2 enregistre la donne entière (règles, donne,
+  retourne, toutes les actions) et la rejoue, faute d'historique des enchères dans l'état.
+  `GameState::from_cfn` reste en v1 : la liaison Python ne lit pas la v2, pour ne pas charger
+  un profil de tes règles avant leur ouverture.
+- Tests locaux : moteur 536 réussis / 0 échec / 53 ignorés (corpus compris), session 81,
+  vérifications de la CI sans erreur.

@@ -14,6 +14,10 @@ use crate::trick;
 use core::fmt;
 use core::str::FromStr;
 
+#[path = "cfn_v2.rs"]
+mod v2;
+pub use v2::{read, DealRecord, HEADER as V2_HEADER};
+
 /// Errors when parsing a CFN string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CfnError {
@@ -25,6 +29,12 @@ pub enum CfnError {
     InvalidTrick(String),
     OverlappingCards,
     WrongCardCount(String),
+    /// CFN v2 : règles inconnues ou non permises.
+    InvalidRuleset(String),
+    /// CFN v2 : retourne absente, en trop ou mal écrite.
+    InvalidTurnUp(String),
+    /// CFN v2 : jeton illisible dans cette phase, ou action illégale.
+    InvalidAction(String),
 }
 
 impl fmt::Display for CfnError {
@@ -38,6 +48,9 @@ impl fmt::Display for CfnError {
             CfnError::InvalidTrick(s) => write!(f, "invalid trick: {}", s),
             CfnError::OverlappingCards => write!(f, "overlapping cards between hands/tricks"),
             CfnError::WrongCardCount(s) => write!(f, "wrong card count: {}", s),
+            CfnError::InvalidRuleset(s) => write!(f, "invalid ruleset: {}", s),
+            CfnError::InvalidTurnUp(s) => write!(f, "invalid turn-up: {}", s),
+            CfnError::InvalidAction(s) => write!(f, "invalid action: {}", s),
         }
     }
 }
