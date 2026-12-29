@@ -8,6 +8,7 @@ Les autres historiques ont leur propre fichier :
 - règles de jeu et arbitrages : `docs/rules/house-rules.md` §9 ;
 - mesures (arène, benchmarks longs) : `docs/measurements/index.jsonl` ;
 - écarts entre tes règles et le code : `docs/analyse-ecarts-regles-maison.md`.
+- déroulé des tickets (PR, CI, fusions, imprévus) : `docs/journal-pilotage.md`.
 
 ## Baseline actuelle
 

@@ -1,0 +1,28 @@
+# Journal de pilotage
+
+Déroulé des tickets menés en autonomie depuis le 29 décembre 2026 : branche, PR, état de la CI,
+fusion dans master, et surtout les **imprévus** (CI en échec, conflits, quota GitHub Actions,
+rebase difficile, écart avec le texte d'un ticket). Les choix techniques restent dans
+`docs/journal-technique.md`, les règles dans `docs/rules/house-rules.md` §9.
+
+Règle de conduite, fixée par le propriétaire le 29/12/2026 : coder le ticket, pousser, ouvrir la
+PR, vérifier la CI sur GitHub, fusionner soi-même dans master si tout est vert, puis enchaîner sur
+le ticket suivant. S'arrêter et demander seulement pour créer un nouveau ticket ou en cas de point
+bloquant. Jamais de fusion avec une CI rouge ou absente.
+
+Une PR ne peut pas consigner sa propre fusion : l'entrée d'un ticket est complétée (CI, fusion)
+dans la branche du ticket suivant.
+
+## Entrées
+
+### 29/12/2026 · Mise en place
+- PR #28 (TRU-05 et ajout du ticket TRU-07) : déjà fusionnée par le propriétaire (149fda8), CI
+  verte (« Rust — check & tests », « La roue se construit, et sans le site »).
+- TRU-07 rebasé sans conflit sur master (149fda8).
+- `master` n'a pas de protection de branche : la fusion par `gh pr merge` ne demande pas de revue.
+
+### TRU-07 · Joueurs heuristiques et croyances en TA/SA
+- Branche `feat/trump-modes-players`. Tests locaux : moteur 485 réussis / 0 échec / 56 ignorés,
+  session 68 réussis.
+- Écart avec le texte du ticket : `game_replay` ne suit pas le plafond TA (voir
+  `docs/journal-technique.md`, section TRU-07).
