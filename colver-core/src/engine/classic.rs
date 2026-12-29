@@ -112,6 +112,7 @@ pub fn deal_turn_up(dealer: u8, deck: &[Card; NUM_CARDS], ruleset: RulesetId) ->
 }
 
 /// [`deal_turn_up`] d'un paquet mélangé par `rng`.
+#[cfg(feature = "rand")]
 pub fn deal_random_turn_up(dealer: u8, ruleset: RulesetId, rng: &mut impl rand::Rng) -> GameState {
     use rand::seq::SliceRandom;
     let mut deck: [Card; NUM_CARDS] = core::array::from_fn(|i| i as Card);

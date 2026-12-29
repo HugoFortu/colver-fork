@@ -131,4 +131,9 @@ dans la branche du ticket suivant.
 - Limite assumée jusqu'à CLA-02 : une donne classique ne se marque pas encore ; jouée jusqu'au
   bout dans la session, elle paniquerait (profil fermé, donc inaccessible). Les bots de la
   session passent pendant la prise jusqu'à CLA-03.
+- Imprévu de CI (PR #37, premier passage rouge en 22 s) : `classic::deal_random_turn_up` utilisait
+  `rand` sans la garde `#[cfg(feature = "rand")]`, alors que la CI vérifie le moteur sans les
+  fonctionnalités par défaut. Corrigé dans un commit séparé. Je n'avais lancé en local que
+  `cargo check --workspace --all-targets` : désormais je rejoue aussi les deux vérifications
+  `--no-default-features` de la CI avant de pousser.
 
