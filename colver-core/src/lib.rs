@@ -39,6 +39,7 @@ pub mod arena;
 #[cfg(feature = "rand")]
 pub mod game_loop;
 pub mod hand_class;
+pub mod ml;
 pub mod rule_player;
 pub mod suit_perm;
 pub mod game_replay;

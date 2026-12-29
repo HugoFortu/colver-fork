@@ -17,8 +17,8 @@ C'est le seul moment où le réseau sert (PyTorch et NumPy, versions figées).
 
 | Fichier | Rôle |
 |---|---|
-| `colver_train/model.py` | réseau DMC identique à `dmc_net.rs`, export au format du moteur |
-| `check_export.py` | vérifie qu'un export donne les mêmes valeurs Q dans le moteur |
+| `colver_train/model.py` | réseau DMC identique à `dmc_net.rs`, export au format du moteur, manifeste (`write_manifest`, ML-02) |
+| `check_export.py` | vérifie qu'un export donne les mêmes valeurs Q dans le moteur, avec et sans manifeste |
 | `bench_learner.py` | débit de l'apprenant (GPU Apple et CPU) |
 | `ml01_measure.py` | mesure complète de ML-01, sous le harnais |
 | `nightly/guards.py` | garde-fous : secteur, état thermique, mémoire, disque |
@@ -56,3 +56,17 @@ launchctl load ~/Library/LaunchAgents/com.colver-fork.train.plist
 Pour le désactiver : `launchctl unload ~/Library/LaunchAgents/com.colver-fork.train.plist`.
 
 Pendant la nuit : Mac branché, capot ouvert (capot fermé, macOS se met en veille), session ouverte, écran verrouillé.
+
+## Manifeste (ML-02)
+
+Tout réseau entraîné sous tes règles s'accompagne de `<poids>.manifest` (`write_manifest`) :
+- architecture, observation (`play_v2`, 532 nombres) et actions (`play_cards_32`) ;
+- taille cachée ;
+- profils couverts ;
+- taille et empreinte FNV-1a 64 bits des poids ;
+- commit du moteur et licence ;
+- clés libres `metric.*` et `note.*`.
+
+Le moteur refuse des poids qui ne correspondent pas à leur manifeste. Un bot ne peut déclarer
+que les profils que le manifeste couvre. Format : `colver-core/src/ml/manifest.rs`.
+

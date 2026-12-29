@@ -171,6 +171,20 @@ bidding, `rule` play) are the two `house_coinche` bots; both also declare
 reads all four hands (it was written for rollouts); at a table it only ever sees a
 masked position, so `rule` is the hidden-information choice.
 
+**Models with a manifest (ML-02).** The one exception to "no model outside
+`upstream_legacy`": a `[play] model` for `dmc` / `dmc_then_isdd` whose weights come
+with a manifest, `<weights>.manifest` (`colver_core::ml::manifest`, written by
+`training/colver_train/model.py`). The manifest names the architecture (`dmc_mlp`),
+the observation (`play_v2`, `ml/play_obs.rs`, 532 floats, every profile), the
+actions (`play_cards_32`), the hidden size, the profiles the net was trained and
+evaluated on, the weights' size and FNV-1a 64 hash. A spec may declare a profile
+only if the manifest covers it (all-trump / no-trump contracts: only if it covers
+`house_coinche`). At load, nothing is guessed from the file size: a weights file that
+does not match its manifest is refused. Files without a manifest are the historical
+formats, read as before and only under `upstream_legacy`. Other models (`[bid]`,
+`[belief]`, playgen worlds) have no manifest format yet and stay refused outside
+`upstream_legacy`.
+
 **Générale (GEN-03).** Bots never announce a générale: every bidding strategy
 decides in the 43-action v1 space (`Player::action` returns a v1 index), and the
 générale only exists in the v2 schema (`bid_schema`). Humans can announce it through

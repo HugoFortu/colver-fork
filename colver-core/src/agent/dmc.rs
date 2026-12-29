@@ -29,19 +29,33 @@ use crate::state::GameState;
 use super::models::DmcWeights;
 use super::{AgentError, CardPlayer, Decision, MatchContext, Stats};
 
+/// Which observation the net reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Layout {
+    /// 415-dim, physical suits (upstream_legacy).
+    Legacy,
+    /// 411-dim, canonical suits (upstream_legacy).
+    Canonical,
+    /// `play_v2` (ML-02), declared by the manifest: every profile, physical suits.
+    PlayV2,
+}
+
 pub struct DmcPlayer {
     net: DmcNet,
     obs: Vec<f32>,
-    /// True when the net expects the 411-dim canonical layout.
-    canonical: bool,
+    layout: Layout,
 }
 
 impl DmcPlayer {
     pub fn new(weights: Arc<DmcWeights>, residual: bool) -> Self {
         let net = weights.instantiate(residual);
         let obs = vec![0.0f32; net.obs_dim()];
-        let canonical = net.obs_dim() == OBS_DIM_TR;
-        DmcPlayer { net, obs, canonical }
+        let layout = match &weights.manifest {
+            Some(m) if m.obs == crate::ml::schema::PLAY_OBS_V2 => Layout::PlayV2,
+            _ if net.obs_dim() == OBS_DIM_TR => Layout::Canonical,
+            _ => Layout::Legacy,
+        };
+        DmcPlayer { net, obs, layout }
     }
 
     /// Q-value of every legal card, in **physical** card space.
@@ -51,7 +65,11 @@ impl DmcPlayer {
 
     fn evaluate(&mut self, state: &GameState, ctx: &MatchContext) -> (u8, Vec<(u8, f32)>) {
         let legal = state.legal_actions() as u32;
-        if self.canonical {
+        if self.layout == Layout::PlayV2 {
+            crate::ml::play_obs::write(&mut self.obs, state, state.current_player(), &ctx.tracking.bid_history);
+            return self.net.best_action(&self.obs, legal);
+        }
+        if self.layout == Layout::Canonical {
             dmc_obs::write_observation_tr(&mut self.obs, 0, state, &ctx.tracking);
             let order = dmc_obs::current_player_order(state, &ctx.tracking);
             let mask = dmc_obs::cardset_to_canonical(legal, &order);

@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 536 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | X-01 |
+| `cargo test -p colver-core` | 547 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | ML-02 |
 | `cargo test -p colver-session` | 81 passés, 0 échec | CLA-04 |
 
 ## Évolution de la baseline de `colver-core`
@@ -54,6 +54,7 @@ Les autres historiques ont leur propre fichier :
 | CLA-03 | 528 | 53 |
 | CLA-04 | 530 | 53 |
 | X-01 | 536 | 53 |
+| ML-02 | 547 | 53 |
 
 ## Choix par ticket
 
@@ -404,4 +405,28 @@ Les autres historiques ont leur propre fichier :
   - pause par SIGSTOP et SIGCONT du groupe de processus.
 - **Mesure** consignée (`ml01_throughput`) : avec les acteurs et l'apprenant ensemble, en cachée 1024, 17 700 décisions/s côté acteurs et 228 000 échantillons/s côté apprenant. Les acteurs sont le goulot : environ 190 millions de décisions par nuit de 3 h.
 - **Baseline** inchangée : la bibliothèque n'a pas changé. Les trois vérifications de la CI passent sans erreur.
+
+### ML-02 · Schémas versionnés et manifeste
+- **Nouveau module `ml`** (`colver-core/src/ml/`), sans dépendance ajoutée :
+  - `schema.rs` nomme et dimensionne les encodages : `play_v2` (532), `play_cards_32`, `bid_v2` (69), `take_v1` (6), `declaration_v1` (5). Un nom désigne un encodage figé ; on n'en modifie pas un, on en crée un nouveau.
+  - `play_obs.rs` : observation de jeu `play_v2`, commune à tous les profils.
+  - `manifest.rs` : manifeste des poids.
+- **`play_v2`**, 532 flottants dans [0, 1] :
+  - contenu : profil et options, main, cartes jouées et pli en cours par siège relatif, entameur, contrat (atout parmi 6 dont TA et SA, nature points/capot/générale/prise, valeur, preneur, coinche), plis et points, belote, déclarations par siège (nature, connue), cartes révélées par une annonce, retourne, prise au second tour, enchères par siège (depuis `EnvTracking::bid_history`) ;
+  - cartes en indice physique : l'atout est dit par le contrat, sans permuter les couleurs ;
+  - **information cachée** : les déclarations et la retourne sont lues après les mêmes masques que `agent::masked_view`, et jamais les mains des autres. Le test `hidden_information_is_never_read` le vérifie : même observation depuis la vue masquée et depuis des mains adverses tirées au hasard, sous les 13 identifiants de règles.
+- **Manifeste** `<poids>.manifest` :
+  - texte `clé=valeur` comme `Ruleset::canonical` ;
+  - architecture `dmc_mlp`, schémas, taille cachée, profils couverts, taille et FNV-1a 64 des poids, commit, licence ; clés libres `metric.*` et `note.*` ; toute autre clé inconnue est refusée.
+  - Le moteur vérifie taille, empreinte et nombre de flottants de l'architecture avant de construire le réseau. Rien n'est deviné d'après la taille pour ces fichiers.
+- **Branchement** :
+  - `agent::models::DmcWeights` lit le manifeste s'il existe ; sinon, l'ancienne détection, inchangée ;
+  - `DmcPlayer` écrit `play_v2` quand le manifeste le demande ;
+  - `AgentSpec::check_untrained` accepte `play.model` hors `upstream_legacy` si son manifeste couvre le profil. Pour le tout-atout et le sans-atout, il faut qu'il couvre `house_coinche`. Les autres modèles restent refusés hors `upstream_legacy`.
+- **Python** : `write_manifest` et `fnv1a64` dans `training/colver_train/model.py`. `check_export.py` vérifie qu'un réseau `play_v2` exporté avec son manifeste donne les mêmes valeurs Q dans le moteur (écart de 1,7·10⁻⁶) ; `dmc_forward` gagne le mode `manifest`.
+- **Tests** : 8 dans `ml` et 3 dans `tests/ml_manifest.rs`. Ce dernier couvre les profils ouverts exactement par le manifeste, le refus des poids abîmés, et 100 donnes entières jouées sans faute par des bots `play_v2` (poids aléatoires) sous la coinche et les deux classiques.
+- **Reste pour ML-03** : l'observation des enchères sous tes règles. Sa forme dépend de la méthode d'apprentissage des enchères, choisie en ML-03 (note de ML-01).
+- **Effets** :
+  - ni règle ni coups légaux touchés, `upstream_legacy` inchangé ;
+  - les modèles existants restent valables sous `upstream_legacy` seulement, lus comme avant.
 

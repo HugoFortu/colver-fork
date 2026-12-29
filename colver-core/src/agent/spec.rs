@@ -513,7 +513,7 @@ impl AgentSpec {
         if profile == Profile::UpstreamLegacy {
             return Ok(());
         }
-        self.check_untrained(&profile.to_string())
+        self.check_untrained(&profile.to_string(), profile)
     }
 
     /// Ce bot peut-il jouer un contrat à tout-atout ou sans-atout (TRU-07) ? Ses modèles et
@@ -521,16 +521,33 @@ impl AgentSpec {
     /// n'existent pas : leurs encodages lisent l'atout comme une couleur. Mêmes conditions
     /// que pour s'asseoir hors `upstream_legacy`, déclaration de profil mise à part.
     pub fn check_all_or_no_trump(&self) -> Result<(), AgentError> {
-        self.check_untrained("all-trump or no-trump contracts")
+        // Seule la coinche de tes règles a ces contrats.
+        self.check_untrained("all-trump or no-trump contracts", Profile::HouseCoinche)
     }
 
-    /// Aucun modèle, et des mondes uniformes s'il en faut : rien d'entraîné sous
-    /// `upstream_legacy`. `context` nomme ce qui l'exige, pour le message.
-    fn check_untrained(&self, context: &str) -> Result<(), AgentError> {
+    /// Aucun modèle entraîné sous `upstream_legacy`, et des mondes uniformes s'il en faut.
+    /// Seule exception (ML-02) : `play.model` dont le manifeste couvre `profile` (il a été
+    /// entraîné et évalué sous ce profil). `context` nomme ce qui l'exige, pour le message.
+    fn check_untrained(&self, context: &str, profile: Profile) -> Result<(), AgentError> {
+        if let Some(path) = &self.play.model {
+            match crate::ml::manifest::read_for(path) {
+                Ok(Some(m)) if m.covers(profile) => {}
+                Ok(Some(_)) => {
+                    return Err(AgentError::Unsupported(format!(
+                        "play.model: its manifest does not cover {profile}, needed for {context}"
+                    )))
+                }
+                Ok(None) => {
+                    return Err(AgentError::Unsupported(format!(
+                        "play.model: no manifest, so trained under upstream_legacy, not {context}"
+                    )))
+                }
+                Err(e) => return Err(AgentError::Model(format!("{path}: {e}"))),
+            }
+        }
         let models = [
             ("bid.model", &self.bid.model),
             ("bid.play_model", &self.bid.play_model),
-            ("play.model", &self.play.model),
             ("play.cred_bid_model", &self.play.cred_bid_model),
             ("play.cred_play_model", &self.play.cred_play_model),
             ("belief.model", &self.belief.model),
