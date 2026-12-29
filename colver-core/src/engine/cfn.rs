@@ -224,7 +224,9 @@ fn format_contract(state: &GameState) -> String {
             }
         }
         Phase::Playing => format_resolved_contract(&state.contract),
-        Phase::Bidding => format_bidding_state(state),
+        // La classique n'a pas encore de forme CFN (X-01) : sa prise s'écrit comme des
+        // enchères sans offre.
+        Phase::Bidding | Phase::Taking => format_bidding_state(state),
     }
 }
 

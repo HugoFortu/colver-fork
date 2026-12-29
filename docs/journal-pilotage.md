@@ -116,3 +116,19 @@ dans la branche du ticket suivant.
 - Tests locaux : moteur 511 réussis / 0 échec / 54 ignorés (corpus compris), session 73,
   `cargo check --workspace --all-targets` sans erreur.
 
+- PR #36 : CI verte (« Rust — check & tests » 7 min 45 s, « La roue se construit » 49 s),
+  fusionnée le 29/12/2026 (55b2bde).
+
+### CLA-01 · Donne partielle et prise en deux tours
+- Branche `feat/classic-deal`, commencée sur CON-01 (PR #36) avant sa fusion, rebasée sur
+  `master` ensuite.
+- Tests locaux : moteur 519 réussis / 0 échec / 54 ignorés (corpus compris), session 79,
+  Python 8, `cargo check --workspace --all-targets` sans erreur. Benchmark sans régression.
+- `GameState` atteint 96 octets, le plafond : plus aucune marge pour un champ sans mesure.
+- Imprévu : la restauration d'un snapshot passe par `Ruleset::new`, qui refuse les profils
+  fermés ; aucun test ne restaurait donc sous tes règles. Ajout de `Match::restore_with`
+  (interne, comme `Match::start`), le refus public est conservé et testé.
+- Limite assumée jusqu'à CLA-02 : une donne classique ne se marque pas encore ; jouée jusqu'au
+  bout dans la session, elle paniquerait (profil fermé, donc inaccessible). Les bots de la
+  session passent pendant la prise jusqu'à CLA-03.
+

@@ -34,7 +34,11 @@ impl Action {
             Action::Pass => BidAction::Pass,
             Action::Coinche => BidAction::Coinche,
             Action::Surcoinche => BidAction::Surcoinche,
-            Action::PlayCard { .. } | Action::Announce { .. } | Action::NoAnnouncement => return None,
+            Action::PlayCard { .. }
+            | Action::Announce { .. }
+            | Action::NoAnnouncement
+            | Action::Take
+            | Action::ChooseTrump { .. } => return None,
             Action::Bid { contract } => match contract {
                 Contract::Points { value, trump } => {
                     if value % 10 != 0 || !(80..=160).contains(&value) {
@@ -44,6 +48,7 @@ impl Action {
                 }
                 Contract::Capot { trump } => BidAction::Capot { mode: mode(trump) },
                 Contract::Generale { trump } => BidAction::Generale { mode: mode(trump) },
+                Contract::Take { .. } => return None,
             },
         };
         action.index()

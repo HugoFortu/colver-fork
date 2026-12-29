@@ -293,6 +293,7 @@ pub fn tokenize_replay(
                 num_plays += 1;
             }
             Phase::Done => break,
+            Phase::Taking => unreachable!("playgen ne connaît pas la belote classique"),
         }
     }
 
@@ -623,6 +624,7 @@ fn tokenize_replay_impl(
                 num_plays += 1;
             }
             Phase::Done => break,
+            Phase::Taking => unreachable!("playgen ne connaît pas la belote classique"),
         }
     }
 

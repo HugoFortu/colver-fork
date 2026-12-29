@@ -8,6 +8,9 @@ pub enum Phase {
     Bidding = 0,
     Playing = 1,
     Done = 2,
+    /// Belote classique (CLA-01) : cinq cartes chacun, une retourne publique, et deux tours
+    /// de prise ou de passe (`classic`). Suivie de la donne complémentaire et du jeu.
+    Taking = 3,
 }
 
 /// Contract information.
@@ -165,6 +168,12 @@ pub struct GameState {
     /// Vaut 0 (rien de déclaré) hors profil à annonces. Ajouté à la fin (décalage 88) : la
     /// taille passe de 88 à 92 octets, aucun champ existant ne bouge.
     pub declarations: [u8; 4],
+
+    // ---- Retourne de la classique : 4 bytes (CLA-01) ----
+    /// Belote classique seulement, 0 ailleurs : la retourne et l'ordre des onze cartes
+    /// restantes, à lire par [`GameState::turned_card`] (codage dans `classic`). Ajouté à
+    /// la fin (décalage 92) : la taille passe de 92 à 96 octets, le maximum permis.
+    pub turn_up: u32,
 }
 
 // Ensure we're small enough for fast copies.
@@ -200,6 +209,7 @@ impl GameState {
             trick_winners: 0,
             all_trump_belotes: 0,
             declarations: [0; 4],
+            turn_up: 0,
         }
     }
 
@@ -256,6 +266,7 @@ impl GameState {
             trick_winners: 0,
             all_trump_belotes: 0,
             declarations: [0; 4],
+            turn_up: 0,
         }
     }
 
@@ -387,15 +398,17 @@ mod tests {
     /// de 84 à 88 octets (alignement sur 4), aucun champ existant ne bouge. TRU-03 met
     /// les belotes du TA dans les deux octets de remplissage qui suivent (décalage 86).
     /// ANN-03 ajoute les déclarations d'annonces à la fin (décalage 88) : 92 octets.
+    /// CLA-01 ajoute la retourne de la classique à la fin (décalage 92) : 96 octets.
     #[test]
     fn test_ruleset_id_takes_the_old_padding_byte() {
-        assert_eq!(core::mem::size_of::<GameState>(), 92);
+        assert_eq!(core::mem::size_of::<GameState>(), 96);
         assert_eq!(core::mem::offset_of!(GameState, ruleset), 38);
         assert_eq!(core::mem::offset_of!(GameState, played_cards), 40);
         assert_eq!(core::mem::offset_of!(GameState, trick_history), 52);
         assert_eq!(core::mem::offset_of!(GameState, trick_winners), 84);
         assert_eq!(core::mem::offset_of!(GameState, all_trump_belotes), 86);
         assert_eq!(core::mem::offset_of!(GameState, declarations), 88);
+        assert_eq!(core::mem::offset_of!(GameState, turn_up), 92);
         let hands = [0xFF, 0xFF00, 0xFF_0000, 0xFF00_0000];
         for state in [GameState::new(2, hands), GameState::setup_dd(1, hands, 3)] {
             assert_eq!(state.ruleset, RulesetId::UPSTREAM_LEGACY);

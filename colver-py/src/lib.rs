@@ -383,7 +383,7 @@ impl Env {
         self.state.current_player()
     }
 
-    /// Get current phase: 0=Bidding, 1=Playing, 2=Done.
+    /// Get current phase: 0=Bidding, 1=Playing, 2=Done, 3=Taking (belote classique, CLA-01).
     fn phase(&self) -> u8 {
         self.state.phase as u8
     }

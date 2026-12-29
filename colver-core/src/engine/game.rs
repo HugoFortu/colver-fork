@@ -1,4 +1,5 @@
 use crate::bidding;
+use crate::classic;
 use crate::play;
 use crate::scoring;
 use crate::state::*;
@@ -6,6 +7,7 @@ use crate::state::*;
 /// Action encoding:
 /// During bidding: 0-42 (see bidding.rs)
 /// During playing: 0-31 (card index)
+/// Pendant la prise de la classique : 0-5 (voir classic.rs)
 ///
 /// `legal_actions()` returns a u64 bitmask. The interpretation depends on the phase.
 
@@ -17,6 +19,7 @@ impl GameState {
         match self.phase {
             Phase::Bidding => bidding::legal_bids(self),
             Phase::Playing => play::legal_plays(self) as u64,
+            Phase::Taking => classic::legal_takes(self) as u64,
             Phase::Done => 0,
         }
     }
@@ -26,6 +29,7 @@ impl GameState {
         match self.phase {
             Phase::Bidding => bidding::apply_bid(self, action),
             Phase::Playing => play::apply_play(self, action),
+            Phase::Taking => classic::apply_take(self, action).unwrap_or_else(|e| panic!("{e}")),
             Phase::Done => panic!("Cannot step a terminal state"),
         }
     }

@@ -8,6 +8,8 @@
 use colver_core::announce::{self, combinations, declarable, ANNOUNCE, NO_ANNOUNCEMENT};
 use colver_core::bid_schema::{apply_bid, legal_bid_mask};
 use colver_core::card::{card_to_bit, NUM_CARDS};
+use colver_core::classic::{self, CHOOSE_TRUMP, TAKE, TAKE_PASS};
+use colver_core::ruleset::DealPolicy;
 use colver_core::{match_end, scoring};
 use colver_core::ruleset::Ruleset;
 use colver_core::state::{GameState, Phase as CorePhase, TRUMP_ALL};
@@ -52,6 +54,9 @@ pub struct Match {
     pub(crate) results: Vec<DealResult>,
     /// Mains au début de la donne en cours (pour le snapshot).
     pub(crate) deal_hands: [u32; 4],
+    /// Retourne et ordre du talon au début de la donne en cours, en belote classique
+    /// (`GameState::turn_up`, CLA-01) ; 0 ailleurs. Secret : snapshot de confiance seulement.
+    pub(crate) deal_turn_up: u32,
     /// Actions acceptées de la donne en cours, dans l'ordre : paroles publiques
     /// (le moteur ne garde que la dernière enchère) et journal du snapshot.
     pub(crate) deal_actions: Vec<SeatAction>,
@@ -85,6 +90,7 @@ impl Match {
             deal_number: 1,
             results: Vec::new(),
             deal_hands: state.hands,
+            deal_turn_up: state.turn_up,
             deal_actions: Vec::new(),
             ruleset,
         };
@@ -106,6 +112,8 @@ impl Match {
             Stage::DealOver => Phase::DealOver,
             Stage::InDeal => match self.state.phase {
                 CorePhase::Bidding => Phase::Bidding,
+                CorePhase::Taking if self.state.second_taking_round() => Phase::TakeRound2,
+                CorePhase::Taking => Phase::TakeRound1,
                 CorePhase::Playing => Phase::Play,
                 // Une donne terminée fait toujours passer en DealOver ou MatchOver.
                 CorePhase::Done => Phase::DealOver,
@@ -163,6 +171,11 @@ impl Match {
         match self.state.phase {
             // Masque élargi (schéma v2, ACT-01) : profil et moteur compris.
             CorePhase::Bidding => legal_bid_mask(&self.state).indices().filter_map(Action::from_bid_index_v2).collect(),
+            // Prise de la classique (CLA-01) : passe, prise, ou choix d'une autre couleur.
+            CorePhase::Taking => {
+                let mask = classic::legal_takes(&self.state);
+                (0..classic::NUM_TAKE_ACTIONS as u8).filter(|&a| mask & 1 << a != 0).filter_map(take_action).collect()
+            }
             // Premier pli, avant sa carte, sous un profil à annonces : la déclaration (ANN-03).
             CorePhase::Playing if self.state.awaiting_declaration() => declarations(&self.state, seat),
             CorePhase::Playing => {
@@ -192,6 +205,7 @@ impl Match {
             hand_sizes: view::hand_sizes(state),
             bids: self.deal_actions.iter().copied().filter(|a| a.action.is_bid()).collect(),
             contract: view::contract_view(state),
+            turned_card: view::turned_card(state),
             current_trick: view::current_trick(state),
             last_trick: view::completed_tricks(state).pop(),
             tricks_won: ByTeam::new([i32::from(state.tricks_won[0]), i32::from(state.tricks_won[1])]),
@@ -222,7 +236,8 @@ impl Match {
         if self.stage != Stage::InDeal {
             return Err(ErrorCode::WrongPhase.into());
         }
-        let in_bidding = self.state.phase == CorePhase::Bidding;
+        let taking = self.state.phase == CorePhase::Taking;
+        let in_bidding = self.state.phase == CorePhase::Bidding || taking;
         if in_bidding != action.is_bid() {
             return Err(ErrorCode::WrongPhase.into());
         }
@@ -232,7 +247,12 @@ impl Match {
         // Une enchère se valide sur le masque v2 : une forme que le profil ne permet pas
         // (TA/SA ou générale sans l'option) est refusée ici. Une carte, sur le masque de
         // jeu du moteur.
-        let index = if in_bidding {
+        let index = if taking {
+            match take_index(action) {
+                Some(i) if classic::legal_takes(&self.state) & 1 << i != 0 => i,
+                _ => return Err(ErrorCode::InvalidAction.into()),
+            }
+        } else if in_bidding {
             match action.to_bid_index_v2() {
                 Some(i) if legal_bid_mask(&self.state).contains(i) => i,
                 _ => return Err(ErrorCode::InvalidAction.into()),
@@ -253,7 +273,9 @@ impl Match {
         // Validé : seule partie qui modifie l'état.
         let before = self.state;
         let declaring = action.is_declaration();
-        if in_bidding {
+        if taking {
+            classic::apply_take(&mut self.state, index).expect("prise validée sur le masque");
+        } else if in_bidding {
             apply_bid(&mut self.state, index).expect("enchère validée sur le masque v2");
         } else if declaring {
             announce::apply_declaration(&mut self.state, index).expect("déclaration validée sur le masque");
@@ -282,6 +304,11 @@ impl Match {
                 if let Some(contract) = view::contract_view(&self.state) {
                     events.push(EventRecord::public(Event::ContractSet { contract }));
                 }
+                if taking {
+                    // Donne complémentaire de la classique : chaque siège reçoit, en privé,
+                    // sa main complète de huit cartes.
+                    self.hand_events(&mut events);
+                }
                 self.proposal_events(&mut events);
             }
         } else if !declaring {
@@ -309,6 +336,7 @@ impl Match {
         self.stage = Stage::InDeal;
         self.deal_number += 1;
         self.deal_hands = self.state.hands;
+        self.deal_turn_up = self.state.turn_up;
         self.deal_actions.clear();
         self.revision += 1;
         Ok(Transition {
@@ -327,12 +355,20 @@ impl Match {
         Ok(())
     }
 
-    /// Événements d'une donne qui commence : annonce publique, main privée par siège.
+    /// Événements d'une donne qui commence : annonce publique (avec la retourne en
+    /// classique), main privée par siège.
     fn deal_events(&self) -> Vec<EventRecord> {
         let mut events = vec![EventRecord::public(Event::DealStarted {
             deal_number: self.deal_number,
             dealer: self.dealer(),
+            turned_card: view::turned_card(&self.state),
         })];
+        self.hand_events(&mut events);
+        events
+    }
+
+    /// Main de chaque siège, en privé.
+    fn hand_events(&self, events: &mut Vec<EventRecord>) {
         for seat in Seat::ALL {
             events.push(EventRecord::private(
                 seat,
@@ -342,7 +378,18 @@ impl Match {
                 },
             ));
         }
-        events
+    }
+
+    /// Position au début de la donne en cours, avant toute action : mains de départ, et
+    /// en classique la retourne et l'ordre du talon.
+    pub(crate) fn deal_start(&self) -> GameState {
+        let mut start = GameState::new(self.state.dealer, self.deal_hands);
+        start.ruleset = self.state.ruleset;
+        if self.deal_turn_up != 0 {
+            start.phase = CorePhase::Taking;
+            start.turn_up = self.deal_turn_up;
+        }
+        start
     }
 
     /// Annonce que `seat` a déclarée dans la donne en cours (ses propres actions).
@@ -478,10 +525,35 @@ pub(crate) fn declaration_index(state: &GameState, action: Action) -> Option<u8>
     }
 }
 
-/// Mélange les 32 cartes et en donne 8 à chaque siège.
+/// Indice moteur d'une parole de la prise classique : `None` hors passe, prise, choix.
+pub(crate) fn take_index(action: Action) -> Option<u8> {
+    match action {
+        Action::Pass => Some(TAKE_PASS),
+        Action::Take => Some(TAKE),
+        Action::ChooseTrump { trump } => Some(CHOOSE_TRUMP + trump.index()),
+        _ => None,
+    }
+}
+
+/// Action de la session pour un indice de prise du moteur.
+fn take_action(index: u8) -> Option<Action> {
+    match index {
+        TAKE_PASS => Some(Action::Pass),
+        TAKE => Some(Action::Take),
+        i => Some(Action::ChooseTrump {
+            trump: crate::types::Suit::from_index(i.checked_sub(CHOOSE_TRUMP)?)?,
+        }),
+    }
+}
+
+/// Mélange les 32 cartes et en donne 8 à chaque siège ; en belote classique, cinq
+/// chacun, la retourne et le talon (CLA-01).
 pub(crate) fn deal(rng: &mut SplitMix64, dealer: u8, ruleset: &Ruleset) -> GameState {
     let mut cards: [u8; NUM_CARDS] = core::array::from_fn(|i| i as u8);
     rng.shuffle(&mut cards);
+    if ruleset.rules().deal == DealPolicy::TurnUp {
+        return classic::deal_turn_up(dealer, &cards, ruleset.id());
+    }
     let mut hands = [0u32; 4];
     for (i, &card) in cards.iter().enumerate() {
         hands[i / 8] |= card_to_bit(card);
@@ -972,4 +1044,193 @@ pub(crate) mod tests {
         }
         assert!(with_announcement > 10, "{with_announcement}");
     }
+
+    // ── CLA-01 : prise de la belote classique ──
+
+    /// Match de belote classique (profil encore fermé à `create`).
+    fn house_classic(seed: u64) -> Match {
+        use colver_core::ruleset::{Options, Profile};
+        Match::start(Ruleset::for_evaluation(Profile::HouseClassic, Options::defaults(Profile::HouseClassic)).unwrap(), seed).0
+    }
+
+    fn act(m: &mut Match, seat: Seat, action: Action) -> Result<Transition, SessionError> {
+        let revision = m.revision;
+        m.apply_action(seat, action, revision)
+    }
+
+    fn code(r: Result<Transition, SessionError>) -> ErrorCode {
+        r.unwrap_err().code
+    }
+
+    /// Cartes de la donne qu'aucun siège ne voit pendant la prise.
+    fn talon_codes(m: &Match) -> Vec<String> {
+        CardIter(classic::talon(&m.state)).map(|c| Card::from_index(c).unwrap().to_string()).collect()
+    }
+
+    /// T10 côté session : cinq cartes, retourne publique, deux tours de parole, et la vue
+    /// de chacun ne contient aucune carte du talon.
+    #[test]
+    fn classic_deal_starts_with_five_cards_and_a_public_turned_card() {
+        let (m, t) = Match::start(
+            Ruleset::for_evaluation(
+                colver_core::ruleset::Profile::HouseClassic,
+                colver_core::ruleset::Options::defaults(colver_core::ruleset::Profile::HouseClassic),
+            )
+            .unwrap(),
+            11,
+        );
+        let turned = Card::from_index(m.state.turned_card().unwrap()).unwrap();
+        assert!(matches!(t.public_events()[0], Event::DealStarted { turned_card: Some(c), .. } if c == turned));
+        assert_eq!(m.phase(), Phase::TakeRound1);
+        let first = m.current_player().unwrap();
+        assert_eq!(first, m.dealer().next());
+        let talon = talon_codes(&m);
+        assert_eq!(talon.len(), 11);
+        for seat in Seat::ALL {
+            let view = m.observe(seat);
+            assert_eq!(view.own_hand.len(), 5);
+            assert_eq!(view.turned_card, Some(turned));
+            assert!(view.contract.is_none());
+            let json = serde_json::to_string(&view).unwrap();
+            for code in &talon {
+                assert!(!json.contains(&format!("\"{code}\"")), "{seat:?} voit {code} du talon");
+            }
+            let expected = if seat == first { vec![Action::Pass, Action::Take] } else { vec![] };
+            assert_eq!(m.legal_actions(seat), expected);
+        }
+        let hands: Vec<Event> = t.events_for(first);
+        assert!(hands.iter().any(|e| matches!(e, Event::HandDealt { cards, .. } if cards.len() == 5)));
+    }
+
+    #[test]
+    fn classic_taking_rounds_refuse_what_they_do_not_allow() {
+        let mut m = house_classic(12);
+        let turned_suit = crate::types::Suit::from_index(colver_core::card::card_suit_u8(m.state.turned_card().unwrap())).unwrap();
+        let first = m.current_player().unwrap();
+        let before = m.clone();
+        // Pas son tour, mauvaise phase, forme d'enchère ou de second tour : refusés, sans effet.
+        assert_eq!(code(act(&mut m, first.next(), Action::Take)), ErrorCode::NotYourTurn);
+        assert_eq!(code(act(&mut m, first, Action::PlayCard { card: Card::from_index(0).unwrap() })), ErrorCode::WrongPhase);
+        let bid = Action::Bid { contract: crate::types::Contract::Points { value: 80, trump: crate::types::Trump::Hearts } };
+        assert_eq!(code(act(&mut m, first, bid)), ErrorCode::InvalidAction);
+        assert_eq!(code(act(&mut m, first, Action::ChooseTrump { trump: turned_suit })), ErrorCode::InvalidAction);
+        assert_eq!(code(act(&mut m, first, Action::Coinche)), ErrorCode::InvalidAction);
+        assert_eq!(m, before);
+
+        let mut seat = first;
+        for _ in 0..4 {
+            act(&mut m, seat, Action::Pass).unwrap();
+            seat = seat.next();
+        }
+        assert_eq!(m.phase(), Phase::TakeRound2);
+        let expected: Vec<Action> = std::iter::once(Action::Pass)
+            .chain(crate::types::Suit::ALL.into_iter().filter(|&s| s != turned_suit).map(|trump| Action::ChooseTrump { trump }))
+            .collect();
+        assert_eq!(m.legal_actions(seat), expected);
+        assert_eq!(code(act(&mut m, seat, Action::Take)), ErrorCode::InvalidAction);
+        assert_eq!(code(act(&mut m, seat, Action::ChooseTrump { trump: turned_suit })), ErrorCode::InvalidAction);
+        assert_eq!(m.observe(seat).bids.len(), 4, "les passes du premier tour sont publiques");
+    }
+
+    /// Prise au second tour : contrat, donne complémentaire remise en privé, retourne chez
+    /// le preneur, et le jeu commence à gauche du donneur.
+    #[test]
+    fn classic_take_completes_the_deal() {
+        let mut m = house_classic(13);
+        let turned = Card::from_index(m.state.turned_card().unwrap()).unwrap();
+        let other = crate::types::Suit::ALL.into_iter().find(|&s| s != turned.suit).unwrap();
+        let mut seat = m.current_player().unwrap();
+        for _ in 0..5 {
+            act(&mut m, seat, Action::Pass).unwrap();
+            seat = seat.next();
+        }
+        let taker = seat;
+        let t = act(&mut m, taker, Action::ChooseTrump { trump: other }).unwrap();
+        assert_eq!(m.phase(), Phase::Play);
+        let contract = m.observe(Seat::North).contract.unwrap();
+        assert_eq!((contract.contract, contract.bidder), (crate::types::Contract::Take { trump: other.into() }, taker));
+        assert!(t.public_events().iter().any(|e| matches!(e, Event::ContractSet { .. })));
+        for s in Seat::ALL {
+            let hand = m.hand(s);
+            assert_eq!(hand.len(), 8);
+            let dealt: Vec<Event> = t.events_for(s);
+            assert!(dealt.iter().any(|e| matches!(e, Event::HandDealt { seat, cards } if *seat == s && *cards == hand)));
+            let others = t.events_for(s.next());
+            assert!(!others.iter().any(|e| matches!(e, Event::HandDealt { seat, .. } if *seat == s)), "main privée");
+            assert_eq!(m.observe(s).turned_card, Some(turned));
+        }
+        assert!(m.hand(taker).contains(&turned));
+        assert_eq!(m.current_player(), Some(m.dealer().next()));
+    }
+
+    /// Huit passes : donne annulée, 0-0, donneur suivant, nouvelle retourne.
+    #[test]
+    fn classic_deal_is_voided_after_eight_passes() {
+        let mut m = house_classic(14);
+        let dealer = m.dealer();
+        let mut seat = m.current_player().unwrap();
+        for _ in 0..8 {
+            act(&mut m, seat, Action::Pass).unwrap();
+            seat = seat.next();
+        }
+        assert_eq!(m.phase(), Phase::DealOver);
+        let result = m.deal_results()[0];
+        assert!(result.voided);
+        assert_eq!((result.scores.ns, result.scores.ew), (0, 0));
+        let revision = m.revision;
+        m.start_next_deal(revision).unwrap();
+        assert_eq!((m.phase(), m.dealer()), (Phase::TakeRound1, dealer.next()));
+        assert!(m.observe(Seat::South).turned_card.is_some());
+    }
+
+    /// Snapshot de confiance pendant la prise et pendant le jeu : la restauration refait la
+    /// même donne, talon compris ; un talon manquant ou en trop est refusé.
+    #[test]
+    fn classic_snapshots_restore_the_talon() {
+        let mut m = house_classic(15);
+        let mut seat = m.current_player().unwrap();
+        for step in 0..14 {
+            let snapshot = m.snapshot();
+            assert_eq!(snapshot.talon.len(), 11);
+            assert!(snapshot.turned_card.is_some());
+            let json = serde_json::to_string(&snapshot).unwrap();
+            let restore = |s: &crate::snapshot::TrustedSnapshot| Match::restore_with(s, m.ruleset.clone());
+            let restored = restore(&serde_json::from_str(&json).unwrap()).unwrap();
+            assert_eq!(restored, m, "étape {step}");
+            let mut broken = snapshot.clone();
+            broken.talon.pop();
+            assert_eq!(restore(&broken).unwrap_err().code, ErrorCode::InvalidSnapshot);
+            let mut broken = snapshot.clone();
+            broken.turned_card = None;
+            assert_eq!(restore(&broken).unwrap_err().code, ErrorCode::InvalidSnapshot);
+            let mut broken = snapshot.clone();
+            broken.talon[0] = broken.hands.north[0];
+            assert_eq!(restore(&broken).unwrap_err().code, ErrorCode::InvalidSnapshot, "carte en double");
+            // Le profil reste fermé à la restauration publique.
+            assert_eq!(Match::restore(&snapshot).unwrap_err().code, ErrorCode::UnsupportedRuleset);
+            // Deux passes puis la prise, puis des cartes.
+            let action = match m.phase() {
+                Phase::TakeRound1 if step == 2 => Action::Take,
+                Phase::TakeRound1 => Action::Pass,
+                _ => m.legal_actions(seat)[0],
+            };
+            act(&mut m, seat, action).unwrap();
+            seat = m.current_player().unwrap();
+        }
+        assert_eq!(m.phase(), Phase::Play);
+        // Une coinche n'a ni retourne ni talon.
+        let s = house_coinche(3).snapshot();
+        assert!(s.turned_card.is_none() && s.talon.is_empty());
+    }
+
+    /// Les bots passent pendant la prise, par règle, en attendant CLA-03.
+    #[test]
+    fn bots_pass_during_the_classic_take() {
+        let m = house_classic(16);
+        let seat = m.current_player().unwrap();
+        let mut bot = crate::bots::Bot::heuristic(seat);
+        let decision = bot.decide(&m).unwrap();
+        assert_eq!((decision.action, decision.source), (Action::Pass, crate::bots::DecisionSource::Rule));
+    }
 }
+

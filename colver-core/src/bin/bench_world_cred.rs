@@ -265,7 +265,7 @@ fn generate_play_positions(
                     bid_net.best_action_fast(buf, state.legal_actions())
                 }
                 Phase::Playing => dmc_play(dmc, &state, &tracking).0,
-                Phase::Done => {
+                Phase::Done | Phase::Taking => {
                     ok = false;
                     break;
                 }

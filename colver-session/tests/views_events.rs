@@ -109,8 +109,9 @@ fn events_tell_the_same_story_as_views() {
             assert_eq!(view.revision, t.revision);
             for event in t.public_events() {
                 match event {
-                    Event::DealStarted { deal_number, dealer } => {
+                    Event::DealStarted { deal_number, dealer, turned_card } => {
                         assert_eq!((deal_number, dealer), (view.deal_number, view.dealer));
+                        assert_eq!(turned_card, None, "pas de retourne sous upstream_legacy");
                         assert!(view.bids.is_empty() && view.contract.is_none());
                     }
                     Event::PlayerActed { seat, action } => {

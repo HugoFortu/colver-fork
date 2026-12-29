@@ -294,6 +294,8 @@ pub enum IllegalAction {
     Declaration(crate::announce::IllegalDeclaration),
     /// Pendant le jeu, ni carte ni déclaration attendue.
     NotACard(u8),
+    /// Prise de la classique (CLA-01) refusée.
+    Take(crate::classic::IllegalTake),
 }
 
 impl fmt::Display for IllegalAction {
@@ -302,6 +304,7 @@ impl fmt::Display for IllegalAction {
             IllegalAction::Bid(e) => e.fmt(f),
             IllegalAction::Declaration(e) => e.fmt(f),
             IllegalAction::NotACard(index) => write!(f, "action {index} : ni carte ni déclaration attendue"),
+            IllegalAction::Take(e) => e.fmt(f),
         }
     }
 }
@@ -318,6 +321,7 @@ impl std::error::Error for IllegalAction {}
 pub fn step_v2(state: &mut GameState, action: u8) -> Result<(), IllegalAction> {
     match state.phase {
         Phase::Bidding => apply_bid(state, action).map_err(IllegalAction::Bid),
+        Phase::Taking => crate::classic::apply_take(state, action).map_err(IllegalAction::Take),
         _ if state.awaiting_declaration() => {
             crate::announce::apply_declaration(state, action).map_err(IllegalAction::Declaration)
         }

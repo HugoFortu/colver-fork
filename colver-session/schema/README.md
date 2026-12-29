@@ -44,6 +44,8 @@ Les fichiers de `v1/` sont des **exemples de référence** : les tests de la cra
 | Annoncer (premier pli) | `{"type":"announce","announcement":{"kind":"run","suit":"hearts","length":3,"high":"K"}}` |
 | Annoncer un carré | `{"type":"announce","announcement":{"kind":"square","rank":"J"}}` |
 | Pas d'annonce | `{"type":"no_announcement"}` |
+| Prendre (classique, premier tour) | `{"type":"take"}` |
+| Choisir l'atout (classique, second tour) | `{"type":"choose_trump","trump":"clubs"}` |
 
 Le schéma décrit la **forme** d'une action, pas sa légalité : un montant, un mode d'atout ou une
 générale peuvent être bien formés et refusés par le profil de règles de la partie
@@ -57,13 +59,22 @@ et ses annonces possibles (la meilleure de sa main et ses ex æquo) ; une carte 
 s'écrit par sa couleur, sa longueur (3 à 8) et sa plus haute carte dans l'ordre naturel
 7 8 9 10 V D R A (`high`, code de rang `7` … `10`, `J`, `Q`, `K`, `A`) ; un carré par son rang.
 
-La prise de la belote classique s'ajoutera comme nouveau type d'action.
+**Prise de la belote classique** (CLA-01, profils classiques seulement) : chacun reçoit cinq cartes
+et une carte est retournée, publique (`turned_card` dans `deal_started` et dans la vue). Phase
+`take_round_1` : chacun à son tour, depuis le joueur à gauche du donneur, `take` (atout = couleur de
+la retourne) ou `pass`. Si tous passent, phase `take_round_2` : `choose_trump` d'une autre couleur
+ou `pass`. Huit passes : donne annulée (`deal_ended`, `voided`). Le premier qui prend clôt la prise :
+`contract_set` avec un contrat `{"kind":"take","trump":…}`, qui n'est jamais une enchère, puis un
+`hand_dealt` privé par siège avec sa main complète de huit cartes (le preneur a la retourne). Les
+cartes du talon n'apparaissent dans aucune vue ni aucun événement avant d'être distribuées ; seul le
+snapshot de confiance les garde (`turned_card`, `talon`, dans l'ordre de distribution).
 
 ## Vue d'un joueur
 
 `observe(seat)` renvoie tout ce que ce siège a le droit de voir, et rien d'autre : sa main
 (`own_hand`), le nombre de cartes de chaque siège (`hand_sizes`), les paroles de la donne
-(`bids`), le contrat (`contract`, avec `bidder` et `coinche`), le pli en cours (`current_trick`,
+(`bids`, prise classique comprise), le contrat (`contract`, avec `bidder` et `coinche`), la
+retourne en classique (`turned_card`, absente ailleurs), le pli en cours (`current_trick`,
 cartes dans l'ordre de jeu à partir du meneur) et le dernier pli terminé (`last_trick`, avec
 `winner`), les plis et points de cartes ramassés (`tricks_won`, `trick_points`), les belotes
 annoncées (`belotes`), les déclarations d'annonces (`announcements`, absent sans déclaration), les
@@ -88,8 +99,8 @@ seulement).
 
 | Événement | Destinataires | Contenu |
 |---|---|---|
-| `deal_started` | public | numéro de donne, donneur |
-| `hand_dealt` | **privé** : le siège concerné | les 8 cartes de sa main |
+| `deal_started` | public | numéro de donne, donneur ; en classique, la retourne (`turned_card`) |
+| `hand_dealt` | **privé** : le siège concerné | les 8 cartes de sa main ; en classique, ses 5 cartes, puis ses 8 après la prise |
 | `player_acted` | public ; **privé** pour une déclaration d'annonce | siège et action |
 | `contract_set` | public | contrat à la clôture des enchères |
 | `announcement_proposed` | **privé** : le siège concerné | ses annonces possibles, à la clôture des enchères (vide : rien) |

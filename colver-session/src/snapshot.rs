@@ -11,9 +11,10 @@
 //! dans le stockage privé de l'application hors connexion) et n'est jamais envoyé
 //! à un client.
 
-use colver_core::card::{card_to_bit, ALL_CARDS};
+use colver_core::card::{card_to_bit, ALL_CARDS, NUM_CARDS};
+use colver_core::classic::{FIRST_DEAL, TALON};
 use colver_core::match_end::match_over;
-use colver_core::ruleset::{Options, Profile, Ruleset};
+use colver_core::ruleset::{DealPolicy, Options, Profile, Ruleset};
 use colver_core::state::GameState;
 use serde::{Deserialize, Serialize};
 
@@ -108,8 +109,16 @@ pub struct TrustedSnapshot {
     pub rng_state: u64,
     pub deal_number: u32,
     pub dealer: Seat,
-    /// Mains au début de la donne en cours.
+    /// Mains au début de la donne en cours (cinq cartes en belote classique).
     pub hands: SeatHands,
+    /// Belote classique (CLA-01) : la retourne de la donne en cours. Absente ailleurs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned_card: Option<Card>,
+    /// Belote classique : les onze cartes du talon, dans l'ordre de la donne
+    /// complémentaire (en partant du joueur après le donneur, deux au preneur et trois aux
+    /// autres). Secret : ce snapshot reste sur le serveur. Absent ailleurs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub talon: Vec<Card>,
     /// Actions acceptées de la donne en cours, dans l'ordre.
     pub actions: Vec<SeatAction>,
     /// Donnes terminées avant la donne en cours.
@@ -150,6 +159,8 @@ impl Match {
         let finished_in_deal = usize::from(self.stage != Stage::InDeal);
         let previous = self.results.len() - finished_in_deal;
         let hands = |s: usize| view::cards(self.deal_hands[s]);
+        let turn_up = colver_core::classic::turn_up_cards(&self.deal_hands, self.deal_turn_up);
+        let card = |c: u8| Card::from_index(c).expect("carte du moteur");
         TrustedSnapshot {
             snapshot_version: SNAPSHOT_VERSION,
             engine: ENGINE.to_string(),
@@ -165,6 +176,8 @@ impl Match {
                 south: hands(2),
                 west: hands(3),
             },
+            turned_card: turn_up.map(|(turned, _)| card(turned)),
+            talon: turn_up.map_or_else(Vec::new, |(_, talon)| talon.iter().map(|&c| card(c)).collect()),
             actions: self.deal_actions.clone(),
             previous_deals: self.results[..previous].to_vec(),
         }
@@ -178,25 +191,42 @@ impl Match {
         if snapshot.snapshot_version != SNAPSHOT_VERSION {
             return Err(ErrorCode::SnapshotIncompatible.into());
         }
-        let ruleset = snapshot.ruleset.ruleset()?;
+        Match::restore_with(snapshot, snapshot.ruleset.ruleset()?)
+    }
+
+    /// [`Match::restore`] sous des règles déjà validées. `restore` n'accepte que les
+    /// profils ouverts ; les tests de la crate s'en servent pour des profils encore fermés
+    /// (`Ruleset::for_evaluation`), comme `Match::start`.
+    pub(crate) fn restore_with(snapshot: &TrustedSnapshot, ruleset: Ruleset) -> Result<Match, SessionError> {
+        if snapshot.snapshot_version != SNAPSHOT_VERSION {
+            return Err(ErrorCode::SnapshotIncompatible.into());
+        }
         if snapshot.ruleset_fingerprint != ruleset.fingerprint() {
             return Err(ErrorCode::SnapshotIncompatible.into());
         }
         let invalid = || SessionError::new(ErrorCode::InvalidSnapshot);
 
-        // Mains de départ : 8 cartes par siège et les 32 cartes présentes, donc
-        // chacune une seule fois.
+        // Mains de départ : 8 cartes par siège, ou 5 avec la retourne et un talon de 11 en
+        // classique, et les 32 cartes présentes, donc chacune une seule fois.
+        let turn_up = ruleset.rules().deal == DealPolicy::TurnUp;
+        let (size, talon) = if turn_up { (FIRST_DEAL, TALON) } else { (NUM_CARDS / 4, 0) };
+        if snapshot.talon.len() != talon || snapshot.turned_card.is_some() != turn_up {
+            return Err(invalid());
+        }
         let mut hands = [0u32; 4];
+        let mut deck: Vec<u8> = Vec::with_capacity(NUM_CARDS);
         for seat in Seat::ALL {
             let cards = snapshot.hands.get(seat);
-            if cards.len() != 8 {
+            if cards.len() != size {
                 return Err(invalid());
             }
             for card in cards {
                 hands[seat.index() as usize] |= card_to_bit(card.index());
+                deck.push(card.index());
             }
         }
-        if hands.iter().fold(0, |a, h| a | h) != ALL_CARDS {
+        deck.extend(snapshot.turned_card.iter().chain(&snapshot.talon).map(|c| c.index()));
+        if deck.iter().fold(0, |a, &c| a | card_to_bit(c)) != ALL_CARDS {
             return Err(invalid());
         }
 
@@ -226,8 +256,14 @@ impl Match {
             return Err(invalid());
         }
 
-        let mut state = GameState::new(snapshot.dealer.index(), hands);
-        state.ruleset = ruleset.id();
+        let state = if turn_up {
+            let deck: [u8; NUM_CARDS] = deck.try_into().expect("32 cartes vérifiées");
+            colver_core::classic::deal_turn_up(snapshot.dealer.index(), &deck, ruleset.id())
+        } else {
+            let mut state = GameState::new(snapshot.dealer.index(), hands);
+            state.ruleset = ruleset.id();
+            state
+        };
         let mut m = Match {
             rng: SplitMix64::new(snapshot.rng_state),
             state,
@@ -237,6 +273,7 @@ impl Match {
             deal_number: snapshot.deal_number,
             results: previous.clone(),
             deal_hands: hands,
+            deal_turn_up: state.turn_up,
             deal_actions: Vec::with_capacity(snapshot.actions.len()),
             ruleset,
         };

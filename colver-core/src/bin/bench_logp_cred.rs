@@ -385,7 +385,7 @@ fn main() {
                         bid_net.best_action_fast(&bid_obs_buf, state.legal_actions())
                     }
                     Phase::Playing => dmc_play(&mut dmc, &state, &tracking).0,
-                    Phase::Done => { ok = false; break; }
+                    Phase::Done | Phase::Taking => { ok = false; break; }
                 };
                 search.record_action(&state, p, a);
                 analyst.observe(&state, p, a);
