@@ -222,4 +222,14 @@ dans la branche du ticket suivant.
   - aucun défaut du moteur.
 - L'observation des enchères sous tes règles est reportée en ML-03, où se choisira la méthode d'apprentissage des enchères. Point signalé au propriétaire.
 - Tests locaux : moteur 547 réussis / 0 échec / 53 ignorés (corpus compris), session 81, vérifications de la CI sans erreur, `check_export.py` 3/3.
+- PR #43 : CI verte au premier passage (« Rust — check & tests » 9 min 7 s, « La roue se
+  construit » 1 min 4 s), fusionnée le 29/12/2026 (4639af6).
+
+### Création de `belote-app` (29/12/2026)
+- Demandée par le propriétaire après l'état des lieux : dépôt **privé** `HugoFortu/belote-app`,
+  avec `AGENTS.md`, README et découpage en tickets (lots 0 à 5 vers le MVP, puis P1 et P2).
+- La CI du dépôt privé tournera sur runners Linux seulement, pour tenir dans les minutes gratuites.
+  La CI lourde (Rust) reste ici, sur le dépôt public.
+- Deux tickets ajoutés au moteur, parce qu'ils bloquent l'app : **REL-01** (roue publiée sur tag)
+  et **OPEN-01** (ouverture des profils, sur accord du propriétaire).
 
