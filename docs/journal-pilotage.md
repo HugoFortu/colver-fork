@@ -49,3 +49,13 @@ dans la branche du ticket suivant.
 - Branche `feat/announcements-detection`, partie de TRU-06 avant sa fusion puis rebasée sur
   master (3590e16), sans conflit. Tests locaux : moteur 494 réussis / 0 échec / 56 ignorés.
 - Imprévu mineur : `Suit` n'implémente pas `Hash`, la dérivation a été retirée de `Combination`.
+- PR #31 : CI verte (« Rust — check & tests » 9 min 16 s, « La roue se construit » 1 min),
+  fusionnée le 29/12/2026 (5c33711).
+
+### ANN-02 · Comparaison et attribution des annonces
+- Branche `feat/announcements-compare`, partie d'ANN-01 avant sa fusion puis rebasée sur master
+  (5c33711), sans conflit. Tests locaux : moteur 497 réussis / 0 échec / 56 ignorés.
+- **Règle ajoutée par la politique de repli, à valider par le propriétaire : ARB-14** (ordre des
+  carrés de même valeur, A > 10 > R > D > V > 9 ; en SA, R > D > V > 9).
+- Imprévu de test : un de mes attendus était faux (en SA, un carré de 9 vaut 100 et bat un cent ;
+  la suite à carreau finissait au roi, pas au 10). Corrigé dans le test, pas dans le code.
