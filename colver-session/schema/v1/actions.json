@@ -63,6 +63,25 @@
     {
       "type": "play_card",
       "card": "10S"
+    },
+    {
+      "type": "announce",
+      "announcement": {
+        "kind": "run",
+        "suit": "hearts",
+        "length": 3,
+        "high": "K"
+      }
+    },
+    {
+      "type": "announce",
+      "announcement": {
+        "kind": "square",
+        "rank": "J"
+      }
+    },
+    {
+      "type": "no_announcement"
     }
   ]
 }

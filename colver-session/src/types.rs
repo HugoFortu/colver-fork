@@ -114,9 +114,10 @@ impl Suit {
     }
 }
 
-/// Rang d'une carte. Pas de sérialisation propre : il n'apparaît que dans le
-/// code d'une carte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Rang d'une carte, sérialisé par son code (`"7"` … `"10"`, `"J"`, `"Q"`, `"K"`, `"A"`),
+/// celui du code d'une carte. Seul, il ne sert qu'aux annonces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
 pub enum Rank {
     Seven,
     Eight,
@@ -165,6 +166,20 @@ impl Rank {
 
     fn from_code(code: &str) -> Option<Rank> {
         Rank::ALL.into_iter().find(|r| r.code() == code)
+    }
+}
+
+impl From<Rank> for String {
+    fn from(rank: Rank) -> String {
+        rank.code().to_string()
+    }
+}
+
+impl TryFrom<String> for Rank {
+    type Error = ParseCardError;
+
+    fn try_from(s: String) -> Result<Rank, ParseCardError> {
+        Rank::from_code(&s).ok_or(ParseCardError(s))
     }
 }
 
@@ -309,11 +324,39 @@ impl Contract {
     }
 }
 
+/// Annonce (suite ou carré) : `{"kind":"run","suit":"hearts","length":3,"high":"K"}`, tierce
+/// valet-dame-roi de cœur (`high` est la plus haute carte dans l'ordre naturel
+/// 7 8 9 10 V D R A), et `{"kind":"square","rank":"J"}`, carré de valets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Announcement {
+    /// Suite de `length` cartes (3 à 8) de `suit`, jusqu'à `high`.
+    Run { suit: Suit, length: u8, high: Rank },
+    /// Carré (jamais de 7 ni de 8).
+    Square { rank: Rank },
+}
+
+/// Nature d'une annonce, seule chose dite à tous avant la résolution (ARB-15) :
+/// `"tierce"`, `"cinquante"`, `"cent"` (suite de 5 à 8 cartes), `"carre"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Nature {
+    Tierce,
+    Cinquante,
+    Cent,
+    Carre,
+}
+
+impl Nature {
+    pub const ALL: [Nature; 4] = [Nature::Tierce, Nature::Cinquante, Nature::Cent, Nature::Carre];
+}
+
 /// Action d'un joueur.
 ///
 /// `{"type":"pass"}`, `{"type":"bid","contract":{…}}`, `{"type":"coinche"}`,
-/// `{"type":"surcoinche"}`, `{"type":"play_card","card":"JH"}`. Les annonces et la
-/// prise de la belote classique s'ajouteront comme nouveaux types d'action.
+/// `{"type":"surcoinche"}`, `{"type":"play_card","card":"JH"}`,
+/// `{"type":"announce","announcement":{…}}`, `{"type":"no_announcement"}`. La prise de la
+/// belote classique s'ajoutera comme nouveau type d'action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
@@ -322,6 +365,23 @@ pub enum Action {
     Coinche,
     Surcoinche,
     PlayCard { card: Card },
+    /// Annonce au premier pli, avant sa première carte (ANN-03) : sa meilleure combinaison.
+    Announce { announcement: Announcement },
+    /// Pas d'annonce, au premier pli, avant sa première carte : rien à annoncer, ou
+    /// renonciation (les deux se disent de la même façon, ARB-15).
+    NoAnnouncement,
+}
+
+impl Action {
+    /// Parole des enchères (passe, enchère, coinche, surcoinche).
+    pub fn is_bid(self) -> bool {
+        matches!(self, Action::Pass | Action::Bid { .. } | Action::Coinche | Action::Surcoinche)
+    }
+
+    /// Déclaration d'annonce (annonce ou « pas d'annonce »).
+    pub fn is_declaration(self) -> bool {
+        matches!(self, Action::Announce { .. } | Action::NoAnnouncement)
+    }
 }
 
 /// Phase de la partie vue par un joueur.

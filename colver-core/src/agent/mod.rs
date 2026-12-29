@@ -212,6 +212,8 @@ pub fn masked_view(state: &GameState, viewer: u8, forced: Option<(u8, crate::car
             out.hands[s] |= card_to_bit(card);
         }
     }
+    // Annonces non résolues des autres sièges : leur nature seule (ANN-03).
+    crate::announce::mask_declarations(&mut out, viewer);
     out
 }
 

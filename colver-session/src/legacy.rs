@@ -14,7 +14,9 @@ use colver_core::bidding::{
 };
 use colver_core::card::{self as core_card, NUM_CARDS};
 
-use crate::types::{Action, Card, Contract, Rank, Suit, Trump};
+use colver_core::announce::Combination;
+
+use crate::types::{Action, Announcement, Card, Contract, Nature, Rank, Suit, Trump};
 
 /// Valeur codée d'un capot dans le moteur (`Contract::value == 25`).
 const CAPOT_VALUE: u8 = 25;
@@ -80,6 +82,7 @@ impl Action {
             Action::Coinche => Some(LegacyAction::Bid(BID_COINCHE)),
             Action::Surcoinche => Some(LegacyAction::Bid(BID_SURCOINCHE)),
             Action::PlayCard { card } => Some(LegacyAction::Card(card.index())),
+            Action::Announce { .. } | Action::NoAnnouncement => None,
             Action::Bid { contract } => {
                 let suit_index = contract.trump().suit()?.index();
                 let value = match contract {
@@ -124,6 +127,38 @@ pub(crate) fn contract_from_engine(contract: &colver_core::state::Contract) -> O
         Action::Bid { contract } => Some(contract),
         _ => None,
     }
+}
+
+/// Annonce du schéma pour une combinaison du moteur.
+pub(crate) fn announcement_from_engine(c: Combination) -> Option<Announcement> {
+    Some(match c {
+        Combination::Run { suit, len, top } => Announcement::Run {
+            suit: Suit::from_index(suit as u8)?,
+            length: len,
+            high: Rank::from_index(top)?,
+        },
+        Combination::Square { rank } => Announcement::Square {
+            rank: Rank::from_index(rank)?,
+        },
+    })
+}
+
+/// Combinaison du moteur pour une annonce du schéma. Elle n'est pas forcément possible :
+/// la légalité se juge contre les combinaisons de la main.
+pub(crate) fn announcement_to_engine(a: Announcement) -> Combination {
+    match a {
+        Announcement::Run { suit, length, high } => Combination::Run {
+            suit: core_card::Suit::from_u8(suit.index()),
+            len: length,
+            top: high.index(),
+        },
+        Announcement::Square { rank } => Combination::Square { rank: rank.index() },
+    }
+}
+
+/// Nature du schéma pour celle du moteur (même ordre).
+pub(crate) fn nature_from_engine(n: colver_core::announce::Nature) -> Nature {
+    Nature::ALL[n as usize]
 }
 
 #[cfg(test)]

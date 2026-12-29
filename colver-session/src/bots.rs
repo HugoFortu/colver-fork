@@ -62,6 +62,10 @@ pub enum DecisionSource {
     Fallback(FallbackReason),
     /// Dernier recours : la première action légale.
     FirstLegal(FallbackReason),
+    /// Règle fixe du moteur, sans consulter de joueur : la déclaration d'annonce, meilleure
+    /// annonce ou « pas d'annonce » (`announce::default_declaration`), jusqu'à ce que les
+    /// joueurs la décident eux-mêmes (ANN-05).
+    Rule,
 }
 
 /// Décision d'un bot : une action légale pour son siège.
@@ -104,10 +108,11 @@ impl Tracked {
         }
         let mut real = start;
         for (k, record) in m.deal_actions.iter().enumerate() {
+            let index = engine_index(&real, record.action);
             // Les joueurs observent les enchères au schéma v2 (TRU-06) : TA, SA et générale
-            // compris, comme ils décident.
-            if k >= self.seen {
-                let index = engine_index(record.action);
+            // compris, comme ils décident. Pas encore les déclarations d'annonces, qu'ils ne
+            // savent pas lire (ANN-05) : elles avancent seulement la position.
+            if k >= self.seen && !record.action.is_declaration() {
                 let forced = match record.action {
                     Action::PlayCard { card } => Some((record.seat, card.index())),
                     _ => None,
@@ -116,7 +121,7 @@ impl Tracked {
                 self.player.observe(&before, record.seat.index(), index);
                 self.ctx.track(&before, index);
             }
-            colver_core::bid_schema::step_v2(&mut real, engine_index(record.action)).expect("action du journal, déjà validée");
+            colver_core::bid_schema::step_v2(&mut real, index).expect("action du journal, déjà validée");
         }
         self.seen = m.deal_actions.len();
         self.ctx.scores = m.scores;
@@ -136,10 +141,12 @@ pub(crate) fn masked(state: &GameState, viewer: Seat, forced: Option<(Seat, u8)>
     colver_core::agent::masked_view(state, viewer.index(), forced.map(|(s, c)| (s.index(), c)))
 }
 
-/// Indice moteur d'une action : carte 0–31, ou enchère au schéma v2 (0–68).
-fn engine_index(action: Action) -> u8 {
+/// Indice moteur d'une action dans la position `state` : carte 0–31, déclaration
+/// d'annonce 32–36, ou enchère au schéma v2 (0–68).
+fn engine_index(state: &GameState, action: Action) -> u8 {
     match action {
         Action::PlayCard { card } => card.index(),
+        a if a.is_declaration() => crate::session::declaration_index(state, a).expect("déclaration du journal, déjà validée"),
         bid => bid.to_bid_index_v2().expect("toute enchère a un indice v2"),
     }
 }
@@ -242,6 +249,11 @@ impl Bot {
         };
         if legal.len() == 1 {
             return Ok(done(legal[0], DecisionSource::Forced));
+        }
+        if m.state.awaiting_declaration() {
+            let index = colver_core::announce::default_declaration(&m.state);
+            let action = legal.iter().copied().find(|&a| crate::session::declaration_index(&m.state, a) == Some(index));
+            return Ok(done(action.expect("déclaration tirée du masque"), DecisionSource::Rule));
         }
         let reason = match self.unfit_for(&m.state) {
             Some(why) => FallbackReason::NoPrimary(why),
@@ -387,7 +399,8 @@ mod tests {
             let current = m.current_player().unwrap();
             let bot = &mut bots[current.index() as usize];
             let decision = bot.decide(&m).unwrap();
-            assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced), "{:?}", decision.source);
+            // Déclaration d'annonce (ANN-03) : règle fixe, pas de joueur consulté.
+            assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced | DecisionSource::Rule), "{:?}", decision.source);
             assert!(m.legal_actions(current).contains(&decision.action));
             m.apply_action(current, decision.action, m.revision()).unwrap();
         }
@@ -420,7 +433,8 @@ mod tests {
                     let decision = bots[current.index() as usize].decide(&m).unwrap();
                     let legal = m.legal_actions(current);
                     assert!(legal.contains(&decision.action));
-                    if legal.len() > 1 {
+                    // Les déclarations d'annonces suivent une règle fixe (ANN-03).
+                    if legal.len() > 1 && !legal[0].is_declaration() {
                         assert_eq!(decision.source, DecisionSource::Primary, "{spec} {trump:?}");
                         if m.phase() != crate::types::Phase::Bidding {
                             chosen += 1;
@@ -463,7 +477,9 @@ mod tests {
             while m.phase() != crate::types::Phase::DealOver {
                 let current = m.current_player().unwrap();
                 let decision = bots[current.index() as usize].decide(&m).unwrap();
-                if m.legal_actions(current).len() > 1 {
+                let legal = m.legal_actions(current);
+                // Les déclarations d'annonces suivent une règle fixe (ANN-03).
+                if legal.len() > 1 && !legal[0].is_declaration() {
                     asked += 1;
                     if consulted {
                         assert_eq!(decision.source, DecisionSource::Primary);
@@ -492,7 +508,8 @@ mod tests {
             while m.phase() != crate::types::Phase::DealOver {
                 let current = m.current_player().unwrap();
                 let decision = bots[current.index() as usize].decide(&m).unwrap();
-                assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced), "{:?}", decision.source);
+                // Déclaration d'annonce (ANN-03) : règle fixe, pas de joueur consulté.
+            assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced | DecisionSource::Rule), "{:?}", decision.source);
                 m.apply_action(current, decision.action, m.revision()).unwrap();
             }
             if m.state.contract.value > 0 {

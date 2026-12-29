@@ -286,14 +286,42 @@ pub fn apply_bid(state: &mut GameState, index: u8) -> Result<(), IllegalBid> {
     Ok(())
 }
 
+/// Action refusée par [`step_v2`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IllegalAction {
+    Bid(IllegalBid),
+    /// Déclaration d'annonce attendue (ANN-03) et action qui n'en est pas une légale.
+    Declaration(crate::announce::IllegalDeclaration),
+    /// Pendant le jeu, ni carte ni déclaration attendue.
+    NotACard(u8),
+}
+
+impl fmt::Display for IllegalAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IllegalAction::Bid(e) => e.fmt(f),
+            IllegalAction::Declaration(e) => e.fmt(f),
+            IllegalAction::NotACard(index) => write!(f, "action {index} : ni carte ni déclaration attendue"),
+        }
+    }
+}
+
+impl std::error::Error for IllegalAction {}
+
 /// Une action d'un joueur, quelle que soit la phase : enchère au schéma v2 (vérifiée par
-/// [`apply_bid`]), ou carte (comme `GameState::step`). C'est ainsi que la boucle de match et
-/// l'arène appliquent les décisions des joueurs depuis TRU-06, pour que TA, SA et générale
-/// y passent. Sous `upstream_legacy`, le masque v2 est l'ancien masque : une enchère légale
-/// s'applique exactement comme par `step`.
-pub fn step_v2(state: &mut GameState, action: u8) -> Result<(), IllegalBid> {
+/// [`apply_bid`]), déclaration d'annonce au premier pli (vérifiée par
+/// [`crate::announce::apply_declaration`], exigée avant la première carte du joueur sous un
+/// profil à annonces), ou carte (comme `GameState::step`). C'est ainsi que la boucle de
+/// match et l'arène appliquent les décisions des joueurs depuis TRU-06. Sous
+/// `upstream_legacy`, le masque v2 est l'ancien masque et aucune déclaration n'est
+/// attendue : une action légale s'applique exactement comme par `step`.
+pub fn step_v2(state: &mut GameState, action: u8) -> Result<(), IllegalAction> {
     match state.phase {
-        Phase::Bidding => apply_bid(state, action),
+        Phase::Bidding => apply_bid(state, action).map_err(IllegalAction::Bid),
+        _ if state.awaiting_declaration() => {
+            crate::announce::apply_declaration(state, action).map_err(IllegalAction::Declaration)
+        }
+        _ if action as usize >= crate::card::NUM_CARDS => Err(IllegalAction::NotACard(action)),
         _ => {
             state.step(action);
             Ok(())

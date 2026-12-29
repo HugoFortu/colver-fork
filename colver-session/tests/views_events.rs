@@ -141,6 +141,9 @@ fn events_tell_the_same_story_as_views() {
                         assert_eq!(view.phase, Phase::MatchOver);
                     }
                     Event::HandDealt { .. } => unreachable!(),
+                    Event::AnnouncementProposed { .. }
+                    | Event::AnnouncementDeclared { .. }
+                    | Event::AnnouncementsResolved { .. } => unreachable!("pas d'annonces sous upstream_legacy"),
                 }
             }
         });

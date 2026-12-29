@@ -25,10 +25,25 @@
 //! **Attribution** (§5) : le camp qui a la meilleure annonce strictement valide toutes les
 //! siennes, l'autre aucune. À égalité des meilleures, seules les annonces de cette force
 //! maximale sont retenues, dans les deux camps ; les plus faibles sont perdues.
+//!
+//! **Déclaration** (ANN-03, ARB-03, ARB-15) : au premier pli, chaque joueur déclare une
+//! annonce ou « pas d'annonce » avant de jouer sa carte, qu'il ait ou non une combinaison :
+//! renoncer et n'avoir rien se disent de la même façon. Seule la [`Nature`] d'une annonce
+//! est publique. À la fin du premier pli, la comparaison retient des annonces ; elles sont
+//! montrées en entier, les autres ne gardent que leur nature, dans l'état même.
+//!
+//! Dans l'état, un octet par siège ([`GameState::declarations`]) : la déclaration et, après
+//! la résolution, son sort. La déclaration est une action de jeu : [`NO_ANNOUNCEMENT`]
+//! (32), ou [`ANNOUNCE`] + `k` (33 à 36) pour la `k`-ième combinaison de
+//! [`combinations`] de la main. `bid_schema::step_v2` l'exige avant la première carte ;
+//! les fonctions de jeu bas niveau (`apply_play`, `GameState::step`) l'ignorent, et une
+//! déclaration jamais faite vaut « pas d'annonce » à la résolution.
 
 use crate::card::*;
-use crate::state::TRUMP_NONE;
+use crate::ruleset::AnnouncementPolicy;
+use crate::state::{GameState, Phase, TRUMP_NONE};
 use std::cmp::Ordering;
+use std::fmt;
 
 /// Position d'un rang moteur (0 = 7 … 7 = A, ordre de force hors atout sauf le 10) dans
 /// l'ordre naturel des suites : 7 8 9 10 V D R A.
@@ -143,6 +158,223 @@ pub fn attribute(declared: [Option<Combination>; 4], trump: u8) -> Attribution {
         }
     }
     out
+}
+
+/// Nature d'une annonce : seule information publique avant la résolution (ARB-15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nature {
+    Tierce,
+    Cinquante,
+    /// Suite de 5 à 8 cartes.
+    Cent,
+    Carre,
+}
+
+impl Nature {
+    pub const ALL: [Nature; 4] = [Nature::Tierce, Nature::Cinquante, Nature::Cent, Nature::Carre];
+}
+
+impl Combination {
+    pub fn nature(self) -> Nature {
+        match self {
+            Combination::Run { len: 3, .. } => Nature::Tierce,
+            Combination::Run { len: 4, .. } => Nature::Cinquante,
+            Combination::Run { .. } => Nature::Cent,
+            Combination::Square { .. } => Nature::Carre,
+        }
+    }
+}
+
+/// Action « pas d'annonce », au premier pli, avant sa première carte.
+pub const NO_ANNOUNCEMENT: u8 = 32;
+/// Action « annoncer » : `ANNOUNCE + k` annonce la `k`-ième combinaison de
+/// [`combinations`] de la main (`k` de 0 à 3).
+pub const ANNOUNCE: u8 = 33;
+/// Nombre d'actions de déclaration, de [`NO_ANNOUNCEMENT`] à `ANNOUNCE + 3`.
+pub const NUM_DECLARATION_ACTIONS: usize = 5;
+
+/// Déclaration d'un siège, telle que l'état la connaît.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declaration {
+    /// Pas encore décidé : premier pli, avant sa carte.
+    Pending,
+    /// Pas d'annonce : rien à annoncer, ou renonciation (indiscernables, ARB-15).
+    Nothing,
+    /// Annonce connue en entier : avant la résolution, celle du siège lui-même (une vue
+    /// masquée ne garde que la sienne) ; après, une annonce retenue.
+    Known(Combination),
+    /// Seule la nature est connue : avant la résolution, l'annonce d'un autre siège dans une
+    /// vue masquée ; après, une annonce non retenue.
+    Nature(Nature),
+}
+
+// Codage d'un octet : 0 en attente, 1 pas d'annonce, 2–7 carré (rang moteur), 8–199 suite,
+// 0xF0 + nature. L'état neuf (tout à 0) n'a rien déclaré.
+const PENDING: u8 = 0;
+const NOTHING: u8 = 1;
+const RUN_BASE: u8 = 8;
+const NATURE_BASE: u8 = 0xF0;
+
+fn encode(c: Combination) -> u8 {
+    match c {
+        Combination::Square { rank } => rank,
+        Combination::Run { suit, len, top } => RUN_BASE + suit as u8 * 48 + (len - 3) * 8 + NATURAL[top as usize],
+    }
+}
+
+fn decode(code: u8) -> Declaration {
+    match code {
+        PENDING => Declaration::Pending,
+        2..=7 => Declaration::Known(Combination::Square { rank: code }),
+        RUN_BASE..=199 => {
+            let x = code - RUN_BASE;
+            Declaration::Known(Combination::Run {
+                suit: Suit::from_u8(x / 48),
+                len: x % 48 / 8 + 3,
+                top: ENGINE_RANK[(x % 8) as usize],
+            })
+        }
+        NATURE_BASE..=0xF3 => Declaration::Nature(Nature::ALL[(code - NATURE_BASE) as usize]),
+        _ => Declaration::Nothing,
+    }
+}
+
+/// Déclaration refusée : pas de déclaration attendue, ou action qui n'en est pas une légale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IllegalDeclaration {
+    pub index: u8,
+}
+
+impl fmt::Display for IllegalDeclaration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "déclaration {} illégale dans cette position", self.index)
+    }
+}
+
+impl std::error::Error for IllegalDeclaration {}
+
+impl GameState {
+    /// Déclaration du siège `seat`.
+    pub fn declaration(&self, seat: u8) -> Declaration {
+        decode(self.declarations[seat as usize])
+    }
+
+    /// Le profil a des annonces (suites et carrés).
+    pub fn has_announcements(&self) -> bool {
+        self.ruleset.rules().is_some_and(|r| r.announcements == AnnouncementPolicy::Melds)
+    }
+
+    /// Le joueur actif doit déclarer (ou dire « pas d'annonce ») avant sa première carte.
+    pub fn awaiting_declaration(&self) -> bool {
+        self.phase == Phase::Playing
+            && self.tricks_won[0] + self.tricks_won[1] == 0
+            && self.declarations[self.current_player as usize] == PENDING
+            && self.has_announcements()
+    }
+
+    /// Les annonces sont résolues : le premier pli est terminé, sous un profil à annonces.
+    pub fn announcements_resolved(&self) -> bool {
+        self.phase != Phase::Bidding && self.tricks_won[0] + self.tricks_won[1] > 0 && self.has_announcements()
+    }
+
+    /// Annonces retenues, une fois résolues (sinon aucune) : le A du barème par camp.
+    pub fn retained_announcements(&self) -> Attribution {
+        let mut out = Attribution::default();
+        if !self.announcements_resolved() {
+            return out;
+        }
+        for seat in 0..4 {
+            if let Declaration::Known(c) = self.declaration(seat as u8) {
+                out.retained[seat] = true;
+                out.points[seat % 2] += c.points(self.contract.trump);
+            }
+        }
+        out
+    }
+}
+
+/// Ce qu'une main peut déclarer sous l'atout `trump` : bit `k` pour l'action
+/// `NO_ANNOUNCEMENT + k`. « Pas d'annonce » toujours, et chaque combinaison de même force que
+/// sa meilleure (ARB-03 : on n'annonce pas moins que sa meilleure).
+pub fn declarable(hand: CardSet, trump: u8) -> u8 {
+    let mut mask = 1;
+    if let Some(top) = best(hand, trump) {
+        for (k, c) in combinations(hand).iter().enumerate() {
+            if c.compare(top, trump) == Ordering::Equal {
+                mask |= 2 << k;
+            }
+        }
+    }
+    mask
+}
+
+/// Déclarations légales du joueur actif ([`declarable`] de sa main), 0 si aucune
+/// déclaration n'est attendue.
+pub fn declaration_mask(state: &GameState) -> u8 {
+    if !state.awaiting_declaration() {
+        return 0;
+    }
+    declarable(state.hands[state.current_player as usize], state.contract.trump)
+}
+
+/// Applique la déclaration du joueur actif. Refusée, sans rien changer, si elle n'est pas
+/// dans [`declaration_mask`].
+pub fn apply_declaration(state: &mut GameState, action: u8) -> Result<(), IllegalDeclaration> {
+    let k = action.wrapping_sub(NO_ANNOUNCEMENT);
+    if (k as usize) >= NUM_DECLARATION_ACTIONS || declaration_mask(state) & 1 << k == 0 {
+        return Err(IllegalDeclaration { index: action });
+    }
+    let seat = state.current_player as usize;
+    state.declarations[seat] = match k {
+        0 => NOTHING,
+        _ => encode(combinations(state.hands[seat]).iter().nth(k as usize - 1).expect("combinaison du masque")),
+    };
+    Ok(())
+}
+
+/// Déclaration que font les joueurs du moteur tant qu'ils n'en décident pas eux-mêmes
+/// (ANN-05) : leur meilleure annonce, la première des ex æquo, ou « pas d'annonce ».
+pub fn default_declaration(state: &GameState) -> u8 {
+    let combos = declaration_mask(state) >> 1;
+    if combos == 0 {
+        NO_ANNOUNCEMENT
+    } else {
+        ANNOUNCE + combos.trailing_zeros() as u8
+    }
+}
+
+/// Résolution, à la fin du premier pli : une déclaration jamais faite devient « pas
+/// d'annonce », une annonce non retenue ne garde que sa nature. Les annonces dont l'état ne
+/// connaît que la nature (vue masquée) n'entrent pas dans la comparaison : une recherche
+/// qui simule le premier pli doit d'abord leur donner une combinaison (ANN-05).
+pub(crate) fn resolve(state: &mut GameState) {
+    let trump = state.contract.trump;
+    let declared = core::array::from_fn(|s| match state.declaration(s as u8) {
+        Declaration::Known(c) => Some(c),
+        _ => None,
+    });
+    let attribution = attribute(declared, trump);
+    for (seat, c) in declared.iter().enumerate() {
+        match *c {
+            Some(c) if !attribution.retained[seat] => state.declarations[seat] = NATURE_BASE + c.nature() as u8,
+            None if state.declarations[seat] == PENDING => state.declarations[seat] = NOTHING,
+            _ => {}
+        }
+    }
+}
+
+/// Ce que `viewer` a le droit de savoir des déclarations : avant la résolution, la nature
+/// seule des annonces des autres sièges. Après, l'état ne contient plus que de l'information
+/// publique (annonces retenues, natures).
+pub fn mask_declarations(state: &mut GameState, viewer: u8) {
+    if state.tricks_won[0] + state.tricks_won[1] > 0 {
+        return;
+    }
+    for seat in (0..4).filter(|&s| s != viewer) {
+        if let Declaration::Known(c) = state.declaration(seat) {
+            state.declarations[seat as usize] = NATURE_BASE + c.nature() as u8;
+        }
+    }
 }
 
 /// Combinaisons d'une main : au plus deux suites (8 cartes) et deux carrés.
@@ -401,5 +633,205 @@ mod tests {
         assert_eq!(best(h, TRUMP_NONE), square(2));
         assert_eq!(square(2).unwrap().points(TRUMP_NONE), 100);
         assert_eq!(best(hand(&[0, 2, 4, 6, 9, 13, 17, 29]), 0), None);
+    }
+
+    // ---- Phase de déclaration (ANN-03) ----
+
+    use crate::bid_schema::{step_v2, IllegalAction};
+    use crate::ruleset::{Options, Profile, Ruleset, RulesetId};
+    use crate::state::Contract;
+
+    fn house(announcements: bool) -> RulesetId {
+        let options = Options { announcements, ..Options::defaults(Profile::HouseCoinche) };
+        Ruleset::check(Profile::HouseCoinche, options).unwrap().id()
+    }
+
+    /// Jeu qui commence : contrat de 80 de Nord, donneur Ouest, Nord entame.
+    fn playing(hands: [CardSet; 4], trump: u8, ruleset: RulesetId) -> GameState {
+        let mut s = GameState::new(3, hands);
+        s.ruleset = ruleset;
+        s.phase = Phase::Playing;
+        s.contract = Contract { trump, value: 8, team: 0, coinche: 0 };
+        s.last_bidder = 0;
+        s.trick_lead = s.first_trick_leader();
+        s.current_player = s.trick_lead;
+        s
+    }
+
+    fn first_card(s: &GameState) -> u8 {
+        s.legal_actions().trailing_zeros() as u8
+    }
+
+    /// Applique par `step_v2` l'action que `choose` tire de la position.
+    fn act(s: &mut GameState, choose: fn(&GameState) -> u8) -> Result<(), IllegalAction> {
+        let action = choose(s);
+        step_v2(s, action)
+    }
+
+    #[test]
+    fn declaration_codes_round_trip() {
+        let mut every = Vec::new();
+        for suit in ALL_SUITS {
+            for len in 3..=8u8 {
+                for high in len - 1..8 {
+                    every.push(Combination::Run { suit, len, top: ENGINE_RANK[high as usize] });
+                }
+            }
+        }
+        every.extend((2..8).map(|rank| Combination::Square { rank }));
+        assert_eq!(every.len(), 4 * 21 + 6);
+        let mut codes = std::collections::HashSet::new();
+        for c in every {
+            let code = encode(c);
+            assert!(codes.insert(code), "{c:?}");
+            assert!(code != PENDING && code != NOTHING && code < NATURE_BASE, "{c:?}");
+            assert_eq!(decode(code), Declaration::Known(c));
+            assert_eq!(decode(NATURE_BASE + c.nature() as u8), Declaration::Nature(c.nature()));
+        }
+        assert_eq!(decode(PENDING), Declaration::Pending);
+        assert_eq!(decode(NOTHING), Declaration::Nothing);
+    }
+
+    /// T07 : déclaration avant la première carte, masque exact (la meilleure ou rien),
+    /// nature seule pour les autres, résolution et révélation à la fin du premier pli.
+    #[test]
+    fn a_first_trick_with_announcements() {
+        let c = |suit: u8, rank: u8| make_card(Suit::from_u8(suit), rank);
+        // Nord : carré de valets et tierce 7-8-9 à pique. Est : tierce 7-8-9 à carreau.
+        // Sud : tierce 7-8-9 à trèfle. Ouest : rien.
+        let north = hand(&[c(0, 3), c(1, 3), c(2, 3), c(3, 3), c(0, 0), c(0, 1), c(0, 2), c(3, 7)]);
+        let east = hand(&[c(2, 0), c(2, 1), c(2, 2), c(1, 0), c(1, 1), c(3, 4), c(3, 5), c(2, 7)]);
+        let south = hand(&[c(3, 0), c(3, 1), c(3, 2), c(1, 2), c(1, 6), c(1, 4), c(0, 7), c(0, 6)]);
+        let west = ALL_CARDS & !(north | east | south);
+        let mut s = playing([north, east, south, west], 1, house(true));
+
+        // Nord : « pas d'annonce » ou son carré, pas sa tierce ; une carte est refusée.
+        assert!(s.awaiting_declaration());
+        assert_eq!(declaration_mask(&s), 0b101, "tierce en 0, carré en 1");
+        let before = s;
+        assert!(matches!(act(&mut s, first_card), Err(IllegalAction::Declaration(_))));
+        assert!(matches!(step_v2(&mut s, ANNOUNCE), Err(IllegalAction::Declaration(_))));
+        assert!(s == before, "une action refusée ne change rien");
+        step_v2(&mut s, ANNOUNCE + 1).unwrap();
+        assert_eq!(s.declaration(0), Declaration::Known(Combination::Square { rank: JACK }));
+        assert!(!s.awaiting_declaration());
+        act(&mut s, first_card).unwrap();
+
+        // Est et Sud annoncent leur tierce, Ouest ne peut que dire « pas d'annonce ».
+        for _ in 0..2 {
+            assert_eq!(declaration_mask(&s), 0b11);
+            act(&mut s, default_declaration).unwrap();
+            act(&mut s, first_card).unwrap();
+        }
+        assert_eq!(declaration_mask(&s), 0b1);
+        assert_eq!(default_declaration(&s), NO_ANNOUNCEMENT);
+        step_v2(&mut s, NO_ANNOUNCEMENT).unwrap();
+
+        // Avant la résolution, chacun ne voit des autres que la nature.
+        let seen_by_east = crate::agent::masked_view(&s, 1, None);
+        assert_eq!(seen_by_east.declaration(0), Declaration::Nature(Nature::Carre));
+        assert_eq!(seen_by_east.declaration(2), Declaration::Nature(Nature::Tierce));
+        assert_eq!(seen_by_east.declaration(3), Declaration::Nothing);
+        assert!(matches!(seen_by_east.declaration(1), Declaration::Known(_)));
+        assert_eq!(s.retained_announcements(), Attribution::default(), "rien de résolu");
+
+        // Fin du premier pli : Nord-Sud a la meilleure annonce et valide les deux siennes.
+        act(&mut s, first_card).unwrap();
+        assert!(s.announcements_resolved());
+        let clubs = Combination::Run { suit: Suit::Clubs, len: 3, top: 2 };
+        assert_eq!(s.declaration(0), Declaration::Known(Combination::Square { rank: JACK }));
+        assert_eq!(s.declaration(1), Declaration::Nature(Nature::Tierce));
+        assert_eq!(s.declaration(2), Declaration::Known(clubs));
+        assert_eq!(s.declaration(3), Declaration::Nothing);
+        let retained = s.retained_announcements();
+        assert_eq!(retained.retained, [true, false, true, false]);
+        assert_eq!(retained.points, [220, 0]);
+        // L'état ne contient plus que de l'information publique : rien à masquer.
+        for viewer in 0..4 {
+            assert_eq!(crate::agent::masked_view(&s, viewer, None).declarations, s.declarations);
+        }
+    }
+
+    /// Hors profil à annonces, aucune déclaration n'est attendue ni possible, et l'état
+    /// des déclarations reste nul.
+    #[test]
+    fn no_declaration_without_announcements() {
+        use rand::{rngs::StdRng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(3);
+        for ruleset in [RulesetId::UPSTREAM_LEGACY, house(false)] {
+            for _ in 0..200 {
+                let hands = GameState::deal_random(0, &mut rng).hands;
+                let mut s = playing(hands, 2, ruleset);
+                assert!(matches!(step_v2(&mut s, NO_ANNOUNCEMENT), Err(IllegalAction::NotACard(_))));
+                while !s.is_terminal() {
+                    assert!(!s.awaiting_declaration());
+                    assert_eq!(declaration_mask(&s), 0);
+                    act(&mut s, first_card).unwrap();
+                }
+                assert_eq!(s.declarations, [0; 4]);
+                assert_eq!(s.retained_announcements(), Attribution::default());
+            }
+        }
+    }
+
+    /// Propriétés sur des donnes aléatoires, dans les six modes : chacun déclare une fois,
+    /// avant sa première carte ; la résolution est l'attribution des annonces déclarées ;
+    /// la donne se joue en entier (32 cartes, 162 points, 252 sur un capot).
+    #[test]
+    fn random_deals_with_declarations() {
+        use rand::{rngs::StdRng, Rng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(0xA303);
+        let ruleset = house(true);
+        let mut resolved_with_announcements = 0;
+        for deal in 0..3000 {
+            let hands = GameState::deal_random(0, &mut rng).hands;
+            let trump = (deal % 6) as u8;
+            let mut s = playing(hands, trump, ruleset);
+            let mut declared = [None; 4];
+            let mut asked = [0; 4];
+            let mut cards = 0;
+            while !s.is_terminal() {
+                let seat = s.current_player as usize;
+                if s.awaiting_declaration() {
+                    asked[seat] += 1;
+                    let mask = declaration_mask(&s);
+                    assert!(mask & 1 == 1);
+                    let choices: Vec<u8> = (0..5).filter(|k| mask & 1 << k != 0).collect();
+                    let k = choices[rng.gen_range(0..choices.len())];
+                    step_v2(&mut s, NO_ANNOUNCEMENT + k).unwrap();
+                    if k > 0 {
+                        let c = combinations(hands[seat]).iter().nth(k as usize - 1).unwrap();
+                        assert_eq!(c.compare(best(hands[seat], trump).unwrap(), trump), Ordering::Equal);
+                        declared[seat] = Some(c);
+                    }
+                    continue;
+                }
+                let legal = s.legal_actions();
+                let options: Vec<u8> = (0..32).filter(|c| legal & 1 << c != 0).collect();
+                step_v2(&mut s, options[rng.gen_range(0..options.len())]).unwrap();
+                cards += 1;
+                if cards == 4 {
+                    assert_eq!(asked, [1; 4], "une déclaration par siège au premier pli");
+                    let expected = attribute(declared, trump);
+                    assert_eq!(s.retained_announcements(), expected);
+                    for seat in 0..4 {
+                        let got = s.declaration(seat as u8);
+                        match declared[seat] {
+                            None => assert_eq!(got, Declaration::Nothing),
+                            Some(c) if expected.retained[seat] => assert_eq!(got, Declaration::Known(c)),
+                            Some(c) => assert_eq!(got, Declaration::Nature(c.nature())),
+                        }
+                    }
+                    if expected.points != [0, 0] {
+                        resolved_with_announcements += 1;
+                    }
+                }
+            }
+            assert_eq!(cards, 32);
+            let capot = s.tricks_won.contains(&8);
+            assert_eq!(s.points[0] as u16 + s.points[1] as u16, if capot { 252 } else { 162 });
+            assert_eq!(asked, [1; 4]);
+        }
+        assert!(resolved_with_announcements > 300, "{resolved_with_announcements}");
     }
 }

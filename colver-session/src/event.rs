@@ -2,12 +2,12 @@
 //!
 //! Un événement public peut être remis à tous ; un événement privé n'est remis
 //! qu'à son siège destinataire. Aucun événement public ne contient une carte
-//! non jouée.
+//! non jouée, sauf celles d'une annonce retenue, montrées à la résolution.
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{Action, Card, Seat, Team};
-use crate::view::{ByTeam, ContractView, DealResult, TrickView};
+use crate::types::{Action, Announcement, Card, Nature, Seat, Team};
+use crate::view::{ByTeam, ContractView, DealResult, RevealedAnnouncement, TrickView};
 
 /// Événement de partie.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,10 +17,20 @@ pub enum Event {
     DealStarted { deal_number: u32, dealer: Seat },
     /// Main reçue — **privé**, remis au seul siège concerné.
     HandDealt { seat: Seat, cards: Vec<Card> },
-    /// Parole ou carte jouée.
+    /// Parole ou carte jouée : public. Déclaration d'annonce : **privé**, remis à son seul
+    /// auteur (les autres reçoivent `announcement_declared`).
     PlayerActed { seat: Seat, action: Action },
     /// Enchères closes sur un contrat.
     ContractSet { contract: ContractView },
+    /// Ce que le siège pourra annoncer au premier pli, à la clôture des enchères — **privé**,
+    /// profils à annonces seulement (ANN-03). Vide : rien à annoncer.
+    AnnouncementProposed { seat: Seat, announcements: Vec<Announcement> },
+    /// Déclaration d'un siège au premier pli : sa nature seule, `null` pour « pas d'annonce »
+    /// (ARB-15).
+    AnnouncementDeclared { seat: Seat, nature: Option<Nature> },
+    /// Résolution, à la fin du premier pli : les seules annonces retenues, montrées en
+    /// entier (ARB-03). Liste vide : aucune annonce retenue.
+    AnnouncementsResolved { retained: Vec<RevealedAnnouncement> },
     /// Belote (première carte de la paire) ou rebelote (seconde).
     Belote { seat: Seat, rebelote: bool },
     /// Pli terminé ; `number` à partir de 1.

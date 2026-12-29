@@ -52,10 +52,10 @@ pub use event::{Audience, Event, EventRecord, Transition};
 pub use session::{Match, UPSTREAM_LEGACY};
 pub use snapshot::{Operation, RulesetConfig, SeatHands, TrustedSnapshot, ENGINE, SNAPSHOT_VERSION};
 pub use view::{
-    BeloteView, SeatAction, BySeat, ByTeam, CoincheLevel, ContractView, DealResult, PlayedCard,
-    PlayerView, TrickView,
+    AnnouncementView, BeloteView, SeatAction, BySeat, ByTeam, CoincheLevel, ContractView, DealResult,
+    PlayedCard, PlayerView, RevealedAnnouncement, TrickView,
 };
-pub use types::{Action, Card, Contract, ParseCardError, Phase, Rank, Seat, Suit, Team, Trump};
+pub use types::{Action, Announcement, Card, Contract, Nature, ParseCardError, Phase, Rank, Seat, Suit, Team, Trump};
 
 /// Version du schéma JSON partagé avec `belote-app`.
 ///

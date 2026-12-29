@@ -21,6 +21,18 @@ pub type DealScore = [i32; 2];
 pub use crate::match_end::MATCH_TARGET;
 use crate::match_end::match_winner;
 
+/// Déclaration d'annonce attendue (ANN-03) : la boucle la fait elle-même, par
+/// [`crate::announce::default_declaration`] (meilleure annonce), sans consulter ni informer les
+/// joueurs, qui ne savent pas encore lire ces actions (ANN-05). Vrai si elle a déclaré.
+pub(crate) fn declare_for_the_player(state: &mut GameState) -> bool {
+    if !state.awaiting_declaration() {
+        return false;
+    }
+    let action = crate::announce::default_declaration(state);
+    crate::announce::apply_declaration(state, action).expect("déclaration tirée du masque");
+    true
+}
+
 /// Play one deal to completion, from a state that has just been dealt.
 ///
 /// `ctx` carries the running match score in and the deal's action tracking
@@ -36,6 +48,9 @@ pub fn play_deal(
     }
 
     while !state.is_terminal() {
+        if declare_for_the_player(state) {
+            continue;
+        }
         let seat = state.current_player();
         let before = *state;
         let action = players[seat as usize].action(&before, ctx)?;
@@ -65,6 +80,9 @@ pub fn play_deal_traced(
 
     let mut trace = Vec::new();
     while !state.is_terminal() {
+        if declare_for_the_player(state) {
+            continue;
+        }
         let seat = state.current_player();
         let before = *state;
         let decision = players[seat as usize].decide(&before, ctx)?;
