@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 503 passés, 0 échec, 55 ignorés. Les ignorés comprennent un doctest et 2 groupes de fixtures de tes règles (CON-01, CLA-02). Corpus compris. | ANN-04 |
+| `cargo test -p colver-core` | 505 passés, 0 échec, 55 ignorés. Les ignorés comprennent un doctest et 2 groupes de fixtures de tes règles (CON-01, CLA-02). Corpus compris. | ANN-05 |
 | `cargo test -p colver-session` | 73 passés, 0 échec | ANN-03 |
 
 ## Évolution de la baseline de `colver-core`
@@ -47,6 +47,7 @@ Les autres historiques ont leur propre fichier :
 | ANN-02 | 497 | 56 |
 | ANN-03 | 501 | 56 |
 | ANN-04 | 503 | 55 |
+| ANN-05 | 505 | 55 |
 
 ## Choix par ticket
 
@@ -289,4 +290,21 @@ Les autres historiques ont leur propre fichier :
 
   La donne scriptée d'ANN-03, jouée jusqu'au bout dans la session, marque bien ses 220 points d'annonces si Nord-Sud réussit.
 - Hors périmètre, pour ANN-05 : `DealOutcome::from_ns_card_points`, c'est-à-dire le score des mondes de la recherche (IS-DD, généralement), ignore encore les annonces. Les bots ne jouent donc pas encore en fonction d'elles.
+
+### ANN-05 · Annonces, bots et recherche
+- **Déclaration des bots** : la politique déterministe du ticket, la meilleure annonce (`default_declaration`), est en place depuis ANN-03 dans la boucle de match, l'arène et la session. Les joueurs ne décident pas encore eux-mêmes, et ne reçoivent pas les actions de déclaration dans `observe`. Ce qui est public leur arrive par l'état (`masked_view`) et par les faits ci-dessous.
+- **Déterminisation** : `announce::revealed_facts` ajoute aux faits de la belote (`play::belote_facts`) les cartes encore en main de chaque annonce retenue. Ces cartes sont détenues par l'auteur de l'annonce (`held`) et interdites aux autres (`banned`). Tout ce qui lit ces faits les respecte donc :
+  - les trois déterminisations (`ForcedCards`), donc la source uniforme ;
+  - le filtre des mondes playgen (`retain_valid`) ;
+  - les croyances (`apply_belote_facts`).
+
+  Le désactivateur d'ablation (`COLVER_NO_BELOTE_FACTS`) coupe aussi ces faits.
+- **Contraintes non prises en compte**, faute de les exprimer en cartes : les natures, celles d'avant la résolution et celles des annonces perdues (« ce siège avait une tierce »), et « pas d'annonce ». Elles ne contraignent pas les mondes.
+- **Score des mondes** : `announce::world_announcements(world)` entre dans `DealOutcome::from_ns_card_points` et dans le score de générale d'IS-DD.
+  - Après la résolution : les annonces retenues.
+  - Pendant le premier pli : l'attribution des déclarations du monde. Qui n'a pas déclaré annonce sa meilleure combinaison, comme les bots. Une nature seule prend la meilleure combinaison de cette nature dans la main du monde, à défaut la plus faible possible (`weakest` : suite basse hors atout, carré de dame, ou de 9 en SA).
+  - Les enchères des bots n'en tiennent pas compte : l'évaluation ne passe pas par ce chemin.
+- **Arène** : `arena paired` accepte `--announcements`. Mesure (`docs/measurements/index.jsonl`, 1 000 donnes appariées, graine 2026, `house_coinche` avec annonces) : P0 devance le secours de +46,6 points par donne, IC 95 % [39,8 ; 53,4], 0 faute ; contrats réussis 79,9 % contre 62,6 %. Témoin sans les annonces dans la recherche, même graine : +43,1 [36,1 ; 50,1]. L'écart va dans le bon sens mais reste dans le bruit.
+- **Benchmark**, en alternance avec ANN-03 (deux passes chacun, ns par rollout) : 835–848 / 1281–1318 / 1343–1358 / 1172–1178, contre 847 / 1323–1329 / 1353–1369 / 1184–1218. Pas de régression.
+- **Tests** : mondes tirés après la révélation d'un carré et d'une suite (trois déterminisations, source uniforme, rejet par `retain_valid`) ; score des mondes résolu, pendant le premier pli, avec une nature sans combinaison, et hors profil.
 

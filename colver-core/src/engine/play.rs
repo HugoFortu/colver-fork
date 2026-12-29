@@ -543,8 +543,8 @@ fn check_all_trump_belote(state: &mut GameState, player: u8, card: Card) {
 /// ait la belote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BeloteFacts {
-    /// `held[p]` : cartes que `p` détient forcément (au plus une : l'autre moitié
-    /// d'une belote annoncée).
+    /// `held[p]` : cartes que `p` détient forcément : l'autre moitié d'une belote
+    /// annoncée, et les cartes encore en main d'une annonce révélée (ANN-05).
     pub held: [CardSet; 4],
     /// `banned[p]` : cartes que `p` ne peut pas détenir. Contient l'implication
     /// de `held` (une carte forcée chez `p` est interdite aux trois autres), pour
@@ -652,6 +652,8 @@ pub fn belote_facts(state: &GameState) -> BeloteFacts {
             pair_facts(state, trump, &announcers[..n], silent, &mut facts);
         }
     }
+    // Annonces révélées (ANN-05) : leurs cartes encore en main sont chez leur auteur.
+    crate::announce::revealed_facts(state, &mut facts.held, &mut facts.banned);
     facts
 }
 

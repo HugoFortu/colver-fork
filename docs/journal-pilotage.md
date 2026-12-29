@@ -88,3 +88,19 @@ dans la branche du ticket suivant.
 - Tests locaux : moteur 503 réussis / 0 échec / 55 ignorés (corpus compris), session 73,
   `cargo check --workspace --all-targets` sans erreur.
 
+- PR #34 : CI verte (« Rust — check & tests », « La roue se construit »), fusionnée le
+  29/12/2026 (f1b8908).
+
+### ANN-05 · Annonces, bots et recherche
+- Branche `feat/announcements-bots`, partie d'ANN-04 (PR #34) avant sa fusion ; rebasée sur
+  `master` après la fusion, sans conflit.
+- Tests locaux : moteur 505 réussis / 0 échec / 55 ignorés (corpus compris), session 73,
+  `cargo check --workspace --all-targets` sans erreur.
+- Imprévu : `arena paired` forçait `announcements: false` pour les profils de tes règles. Ma
+  première mesure (« règles 8 ») s'est donc faite sans annonces. Ajout du drapeau
+  `--announcements`, puis nouvelle mesure, avec un témoin à graine égale. L'apport de la
+  recherche avec annonces reste dans le bruit (+3,5 points par donne).
+- Écart au ticket, assumé : la politique de déclaration reste une règle fixe des boucles,
+  sans décision des joueurs (« déterministe au départ : meilleure annonce », comme le ticket le
+  prévoit).
+
