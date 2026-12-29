@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Agent launchd de l'entraînement nocturne (ML-01). Modèle : __REPO__ et __HOME__ sont
+  remplacés à l'installation (voir training/README.md). Une tranche par nuit à 1 h, 3 h au
+  plus, arrêt à 6 h quoi qu'il arrive ; le harnais refuse de démarrer sur batterie.
+  __WORKLOAD__ : la commande d'entraînement (ML-03).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.colver-fork.train</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__REPO__/.venv-train/bin/python</string>
+        <string>__REPO__/training/nightly/run_chunk.py</string>
+        <string>--hours</string>
+        <string>3</string>
+        <string>--stop-at</string>
+        <string>06:00</string>
+        <string>--label</string>
+        <string>nuit</string>
+        <string>--</string>
+        <string>__WORKLOAD__</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>__REPO__</string>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>1</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>Nice</key>
+    <integer>5</integer>
+    <key>StandardOutPath</key>
+    <string>__HOME__/colver-train/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/colver-train/launchd.log</string>
+</dict>
+</plist>
