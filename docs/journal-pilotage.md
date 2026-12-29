@@ -137,3 +137,16 @@ dans la branche du ticket suivant.
   `cargo check --workspace --all-targets` : désormais je rejoue aussi les deux vérifications
   `--no-default-features` de la CI avant de pousser.
 
+- PR #37 : CI rouge au premier passage (voir l'imprévu ci-dessus), verte après le correctif
+  (« Rust — check & tests » 10 min 1 s, « La roue se construit » 1 min 4 s), fusionnée le
+  29/12/2026 (7e3064a).
+
+### CLA-02 · Score classique
+- Branche `feat/classic-scoring`, partie de CLA-01 (PR #37) avant sa fusion ; rebasée sur
+  `master` après la fusion, sans conflit.
+- Aucune règle à trancher : §7.3 et ARB-08 couvrent tout (réussite à 82, 81/81 en chute,
+  capot +90 des deux camps, annonces du preneur perdues en chute, pas de générale).
+- Tests locaux : moteur 523 réussis / 0 échec / 53 ignorés (corpus compris ; plus aucune
+  fixture S01–S25 ignorée), session 80, vérifications de la CI (`--workspace`, et les deux
+  `--no-default-features`) sans erreur.
+

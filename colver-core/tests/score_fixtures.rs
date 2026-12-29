@@ -320,7 +320,6 @@ fn house_fixtures_con_01() {
 }
 
 #[test]
-#[ignore = "CLA-02 : score classique"]
 fn house_fixtures_cla_02() {
     check_owned("CLA-02");
 }
@@ -409,12 +408,14 @@ fn legacy_policy_refuses_what_upstream_legacy_does_not_have() {
     assert!(refused(Fixture { contract: ContractKind::Capot(260), ..base }), "capot à 260");
 }
 
+/// Depuis CLA-02, chaque politique a son barème.
 #[test]
-fn house_policies_are_not_implemented_yet() {
+fn every_policy_is_implemented() {
     let f = house_fixtures().remove(0);
-    for policy in [ScoringPolicy::Classic] {
-        let err = score_deal(policy, &outcome(&f, 0)).unwrap_err();
-        assert!(err.to_string().contains("not implemented"), "{policy:?} : {err}");
+    for policy in [ScoringPolicy::Legacy, ScoringPolicy::Coinche, ScoringPolicy::Contree, ScoringPolicy::Classic] {
+        if let Err(err) = score_deal(policy, &outcome(&f, 0)) {
+            assert!(!err.to_string().contains("not implemented"), "{policy:?} : {err}");
+        }
     }
 }
 
