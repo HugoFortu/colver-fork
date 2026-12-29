@@ -13,8 +13,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 464 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-02 |
-| `cargo test -p colver-session` | 63 passés, 0 échec | GEN-02 |
+| `cargo test -p colver-core` | 470 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-03 |
+| `cargo test -p colver-session` | 64 passés, 0 échec | TRU-03 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -37,6 +37,7 @@ Les autres historiques ont leur propre fichier :
 | GEN-03 | 459 | 56 |
 | TRU-01 | 462 | 56 |
 | TRU-02 | 464 | 56 |
+| TRU-03 | 470 | 56 |
 
 ## Choix par ticket
 
@@ -178,3 +179,13 @@ Les autres historiques ont leur propre fichier :
 - `play_deduction` en TA/SA ne rend que le vide de la couleur demandée. Le plafond « rien de plus fort dans cette couleur » en TA n'est pas rendu : `trump_ceiling` ne vaut que pour l'atout couleur, et les croyances qui le lisent attendent TRU-05.
 - `check_belote` ne compte rien en TA/SA. C'est la règle en SA ; les belotes de TA (une par couleur) viennent avec TRU-03.
 - Benchmark inchangé (rollouts autour de 800 ns).
+
+### TRU-03 · Belotes en TA et SA
+- Nouveau champ `GameState::all_trump_belotes` (`u16`) : 4 bits par couleur, soit le statut (0 rien, 1 belote, 2 rebelote) et le siège. Il occupe les deux octets de remplissage de fin (décalage 86) : `GameState` reste à 88 octets, aucun champ ne bouge, et l'état `upstream_legacy` est inchangé.
+- Le champ n'est lu qu'en TA, via `GameState::belote_in_suit(suit)`. Un état ancien relu par `set_state_bytes`, où ces octets de remplissage n'étaient pas garantis nuls, n'est donc pas affecté.
+- À l'atout couleur, le score, la vue et les événements de session continuent de lire `belote`/`belote_player` par camp, à l'identique. Raison : des états fabriqués à la main (tests de score) posent `belote[team]` sans `belote_player`, et une lecture par couleur les aurait changés.
+- `check_belote` : en TA, chaque couleur pour elle-même ; en SA, rien.
+- `belote_bonus` et `final_belote` : 20 par couleur en TA, jusqu'à 80 pour un camp ; 0 en SA.
+- `belote_facts` : la logique d'une paire (annonce, silence) est factorisée dans `pair_facts`. Elle est appelée sur la paire d'atout (lecture par camp, comme avant), sur chacune des quatre couleurs en TA, et pas du tout en SA. Un test aléatoire vérifie qu'en TA les déductions ne contredisent jamais les vraies mains.
+- Session : en TA, un événement `Belote` par couleur, et `PlayerView::belotes` liste jusqu'à quatre lignes. Le schéma ne change pas : la couleur se lit sur la carte jouée juste avant (`PlayerActed`).
+- Benchmark mesuré en alternance avec le commit précédent, sur la même machine (trois passes chacun, ns par rollout) : avant 836–967 / 1264–1363 / 1379–1431 / 1248–1391, après 816–1264 / 1276–1369 / 1342–1430 / 1195–1325. Pas de régression mesurable. La machine était plus lente que lors de TRU-02 : ces chiffres ne se comparent pas aux 800 ns de TRU-02.

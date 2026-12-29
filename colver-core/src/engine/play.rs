@@ -432,9 +432,11 @@ fn resolve_trick(state: &mut GameState) {
 /// Belote is only valid when the SAME player holds both Q and K of trump.
 /// Note: the card has already been removed from the player's hand at this point.
 fn check_belote(state: &mut GameState, player: u8, card: Card) {
-    // Pas de belote en sans-atout ; celles du tout-atout (une par couleur) viennent avec
-    // TRU-03.
+    // Tout-atout : une belote par couleur (TRU-03). Sans-atout : aucune.
     if state.contract.trump >= TRUMP_ALL {
+        if state.contract.trump == TRUMP_ALL {
+            check_all_trump_belote(state, player, card);
+        }
         return;
     }
     let trump_suit = state.contract.trump_suit();
@@ -459,6 +461,27 @@ fn check_belote(state: &mut GameState, player: u8, card: Card) {
     } else if state.belote[team] == 1 && state.belote_player[team] == player {
         // Same player plays the second card — rebelote
         state.belote[team] = 2;
+    }
+}
+
+/// Belote du tout-atout (§6, ARB-04) : Dame et Roi d'une même couleur chez un même
+/// joueur, chaque couleur pour elle-même. La première carte posée annonce si le joueur
+/// tient encore l'autre ; la seconde, posée par lui, complète.
+fn check_all_trump_belote(state: &mut GameState, player: u8, card: Card) {
+    let rank = card_rank(card);
+    if rank != 4 && rank != 5 {
+        return;
+    }
+    let suit = card_suit_u8(card);
+    match state.belote_in_suit(suit) {
+        (0, _) => {
+            let other = card_to_bit(suit * 8 + (9 - rank)); // Dame ↔ Roi
+            if state.hands[player as usize] & other != 0 {
+                state.set_all_trump_belote(suit, 1, player);
+            }
+        }
+        (1, holder) if holder == player => state.set_all_trump_belote(suit, 2, player),
+        _ => {}
     }
 }
 
@@ -551,6 +574,9 @@ pub fn belote_ablation_label() -> &'static str {
     "belote_facts=on"
 }
 
+///
+/// Atout couleur : la paire Dame-Roi d'atout. Tout-atout : chaque couleur pour
+/// elle-même (TRU-03). Sans-atout : rien à annoncer, donc rien à déduire.
 pub fn belote_facts(state: &GameState) -> BeloteFacts {
     let mut facts = BeloteFacts::default();
     #[cfg(feature = "belief_ablation")]
@@ -560,35 +586,69 @@ pub fn belote_facts(state: &GameState) -> BeloteFacts {
     if state.phase == Phase::Bidding {
         return facts;
     }
-    let trump = state.contract.trump_suit();
-    let queen = make_card(trump, 4);
-    let king = make_card(trump, 5);
+    match state.contract.trump {
+        TRUMP_ALL => {
+            for suit in 0..4 {
+                let (status, holder) = state.belote_in_suit(suit);
+                let announcer = (status == 1).then_some(holder);
+                pair_facts(state, suit, announcer.as_slice(), |_| status == 0, &mut facts);
+            }
+        }
+        TRUMP_NONE => {}
+        trump => {
+            // Atout couleur : l'annonce se lit par camp (`belote`, `belote_player`).
+            // Le camp à interroger pour le silence est celui du **poseur**, pas celui
+            // qu'on itère : quand un camp a annoncé, l'autre voit lui aussi
+            // `belote == 0` alors que la carte est justement chez l'annonceur.
+            let mut announcers = [0u8; 2];
+            let mut n = 0;
+            for team in 0..2usize {
+                if state.belote[team] == 1 {
+                    announcers[n] = state.belote_player[team];
+                    n += 1;
+                }
+            }
+            let silent = |seat: u8| state.belote[GameState::player_team(seat) as usize] == 0;
+            pair_facts(state, trump, &announcers[..n], silent, &mut facts);
+        }
+    }
+    facts
+}
+
+/// Déductions de la paire Dame-Roi de `suit`, ajoutées à `facts`. `announcers` :
+/// sièges qui ont annoncé la belote sans encore la compléter ; `silent(seat)` : `seat`
+/// a posé une carte de la paire sans annoncer.
+#[inline]
+fn pair_facts(
+    state: &GameState,
+    suit: u8,
+    announcers: &[u8],
+    silent: impl Fn(u8) -> bool,
+    facts: &mut BeloteFacts,
+) {
+    let queen = suit * 8 + 4;
+    let king = suit * 8 + 5;
     let (qbit, kbit) = (card_to_bit(queen), card_to_bit(king));
 
     // Rien n'est annonçable tant qu'aucune des deux n'est jouée.
     if state.played_cards & (qbit | kbit) == 0 {
-        return facts;
+        return;
     }
 
     // Annonce faite, seconde carte encore en main : celle des deux qui n'est pas
     // tombée est chez l'annonceur, et nulle part ailleurs.
-    for team in 0..2usize {
-        if state.belote[team] == 1 {
-            let holder = state.belote_player[team] as usize;
-            let other = if state.played_cards & qbit != 0 { kbit } else { qbit };
-            facts.held[holder] |= other;
-            for p in 0..4usize {
-                if p != holder {
-                    facts.banned[p] |= other;
-                }
+    for &holder in announcers {
+        let holder = holder as usize;
+        let other = if state.played_cards & qbit != 0 { kbit } else { qbit };
+        facts.held[holder] |= other;
+        for p in 0..4usize {
+            if p != holder {
+                facts.banned[p] |= other;
             }
         }
     }
 
     // Silence : qui a posé une des deux cartes sans annoncer n'avait pas l'autre.
-    // Le camp à interroger est celui du **poseur**, pas celui qu'on itère : quand
-    // un camp a annoncé, l'autre voit lui aussi `belote == 0` alors que la carte
-    // est justement chez l'annonceur.
     for (played_card, other_bit) in [(queen, kbit), (king, qbit)] {
         if state.played_cards & card_to_bit(played_card) == 0
             || state.played_cards & other_bit != 0
@@ -596,13 +656,11 @@ pub fn belote_facts(state: &GameState) -> BeloteFacts {
             continue; // pas encore posée, ou l'autre est déjà tombée
         }
         if let Some(seat) = seat_that_played(state, played_card) {
-            if state.belote[GameState::player_team(seat) as usize] == 0 {
+            if silent(seat) {
                 facts.banned[seat as usize] |= other_bit;
             }
         }
     }
-
-    facts
 }
 
 #[cfg(test)]
@@ -1582,8 +1640,167 @@ mod tests {
             assert_eq!(state.played_cards, u32::MAX);
             let total = state.points[0] + state.points[1];
             assert!(total == 162 || total == 252, "donne {n} : {total}");
-            assert_eq!(state.belote, [0, 0], "pas de belote en SA, celles de TA viennent avec TRU-03");
+            // TRU-03 : la belote d'atout couleur ne sert pas ; en TA, une par couleur chez
+            // qui tenait Dame et Roi, en SA aucune. L'annonce suit les mains initiales.
+            assert_eq!(state.belote, [0, 0]);
+            for suit in 0..4u8 {
+                let pair = cards(&[suit * 8 + 4, suit * 8 + 5]);
+                let holder = (0..4u8).find(|&p| hands[p as usize] & pair == pair);
+                let expected = match holder {
+                    Some(p) if trump == TRUMP_ALL => (2, p),
+                    _ => (0, 0),
+                };
+                assert_eq!(state.belote_in_suit(suit), expected, "donne {n}, couleur {suit}");
+            }
+            let belote = crate::scoring::DealOutcome::from_state(&state).belote;
+            assert_eq!(belote, crate::scoring::final_belote(&hands, &[0; 4], trump), "donne {n}");
         }
         assert!(overtakes > 1000, "{overtakes}");
+    }
+
+    // ── TRU-03 : belotes en tout-atout et sans-atout ──
+
+    /// Est (1) entame et tient les quatre paires Dame-Roi ; Nord a 7♠ 8♠ 9♠ V♠ 10♠ A♠
+    /// 7♥ 8♥, Sud le reste des cœurs et des carreaux, Ouest le reste.
+    fn four_pairs_hands() -> [CardSet; 4] {
+        let north = cards(&[0, 1, 2, 3, 6, 7, 8, 9]);
+        let east = cards(&[4, 5, 12, 13, 20, 21, 28, 29]);
+        let south = cards(&[10, 11, 14, 15, 16, 17, 18, 19]);
+        let west = !(north | east | south);
+        [north, east, south, west]
+    }
+
+    /// Joue la donne jusqu'au bout, la plus petite carte légale à chaque fois, en
+    /// vérifiant à chaque carte que les déductions de belote laissent possible la vraie
+    /// répartition des mains.
+    fn play_lowest_legal_checking_facts(state: &mut GameState) {
+        while state.phase == Phase::Playing {
+            let card = legal_plays(state).trailing_zeros() as Card;
+            apply_play(state, card);
+            assert!(belote_facts(state).allows(&state.hands), "{state:?}");
+        }
+    }
+
+    /// T08 en TA : une belote par couleur, quatre chez le même joueur (80 points) ;
+    /// la première carte d'une paire annonce, la seconde complète.
+    #[test]
+    fn all_trump_counts_one_belote_per_suit_even_in_one_hand() {
+        let hands = four_pairs_hands();
+        let mut state = make_playing_state(TRUMP_ALL, hands);
+        state.ruleset = house_coinche();
+        assert_eq!(state.current_player, 1);
+        apply_play(&mut state, 4); // D♠ en entame
+        assert_eq!(state.belote_in_suit(0), (1, 1), "belote à pique");
+        for suit in 1..4 {
+            assert_eq!(state.belote_in_suit(suit), (0, 0));
+        }
+        assert_eq!(state.belote, [0, 0], "la belote d'atout couleur ne sert pas en TA");
+        play_lowest_legal_checking_facts(&mut state);
+        for suit in 0..4 {
+            assert_eq!(state.belote_in_suit(suit), (2, 1), "rebelote, couleur {suit}");
+        }
+        assert_eq!(state.belote, [0, 0]);
+        assert_eq!(crate::scoring::DealOutcome::from_state(&state).belote, [0, 80]);
+        assert_eq!(crate::scoring::final_belote(&hands, &[0; 4], TRUMP_ALL), [0, 80]);
+    }
+
+    /// T08 en SA : les mêmes paires ne valent rien.
+    #[test]
+    fn no_trump_counts_no_belote() {
+        let hands = four_pairs_hands();
+        let mut state = make_playing_state(TRUMP_NONE, hands);
+        state.ruleset = house_coinche();
+        play_lowest_legal_checking_facts(&mut state);
+        for suit in 0..4 {
+            assert_eq!(state.belote_in_suit(suit), (0, 0));
+        }
+        assert_eq!(state.belote, [0, 0]);
+        assert_eq!(crate::scoring::DealOutcome::from_state(&state).belote, [0, 0]);
+        assert_eq!(crate::scoring::final_belote(&hands, &[0; 4], TRUMP_NONE), [0, 0]);
+    }
+
+    /// Deux plis en TA : Est pose R♥ (belote à cœur), Sud pose R♦ sans annonce.
+    /// Mains : Est D♠ R♠ D♥ R♥ 7♠ 8♠ 9♠ V♠ ; Sud R♦ 10♠ A♠ 7♥ 8♥ 9♥ V♥ 10♥ ;
+    /// Ouest D♦ A♥ 7♦ 8♦ 9♦ V♦ 10♦ A♦ ; Nord les trèfles.
+    fn all_trump_after_two_honours() -> GameState {
+        let hands = [
+            cards(&[24, 25, 26, 27, 28, 29, 30, 31]),
+            cards(&[4, 5, 12, 13, 0, 1, 2, 3]),
+            cards(&[21, 6, 7, 8, 9, 10, 11, 14]),
+            cards(&[20, 15, 16, 17, 18, 19, 22, 23]),
+        ];
+        let mut state = make_playing_state(TRUMP_ALL, hands);
+        state.ruleset = house_coinche();
+        // Pli 1 : Est R♥ (belote), Sud 10♥, Ouest A♥ (monte), Nord défausse 7♣ ; Ouest gagne.
+        // Pli 2 : Ouest 7♦, Nord 8♣, Est 7♠, Sud R♦ (fournit et monte, sans la Dame).
+        for card in [13, 14, 15, 24, 16, 25, 0, 21] {
+            assert_ne!(legal_plays(&state) & card_to_bit(card), 0, "{card} illégale");
+            apply_play(&mut state, card);
+        }
+        state
+    }
+
+    /// Déductions en TA, couleur par couleur : l'annonce place la Dame de cœur chez
+    /// Est ; le silence de Sud lui interdit la Dame de carreau. Rien sur pique, dont
+    /// aucun honneur n'est tombé.
+    #[test]
+    fn belote_facts_work_suit_by_suit_in_all_trump() {
+        let state = all_trump_after_two_honours();
+        assert_eq!(state.belote_in_suit(1), (1, 1));
+        assert_eq!(state.belote_in_suit(2), (0, 0));
+        let facts = belote_facts(&state);
+        let (qh, qd) = (card_to_bit(12), card_to_bit(20));
+        assert_eq!(facts.held, [0, qh, 0, 0]);
+        assert_eq!(facts.banned, [qh, 0, qh | qd, qh]);
+        assert!(facts.allows(&state.hands));
+    }
+
+    /// En SA, un Roi posé sans la Dame n'apprend rien : il n'y a rien à annoncer.
+    #[test]
+    fn belote_facts_are_empty_in_no_trump() {
+        let mut state = make_playing_state(
+            TRUMP_NONE,
+            [
+                cards(&[0, 1, 2, 3, 6, 7, 14, 15]),
+                cards(&[QS, KS, 8, 9, 10, 11, 12, 13]),
+                cards(&[16, 17, 18, 19, 20, 21, 22, 23]),
+                cards(&[24, 25, 26, 27, 28, 29, 30, 31]),
+            ],
+        );
+        state.ruleset = house_coinche();
+        apply_play(&mut state, KS);
+        assert_eq!(state.belote_in_suit(0), (0, 0));
+        assert!(belote_facts(&state).is_empty());
+    }
+
+    /// Donnes aléatoires en TA : à chaque carte, les déductions de belote sont
+    /// compatibles avec les vraies mains.
+    #[test]
+    fn belote_facts_never_contradict_the_real_hands_in_all_trump() {
+        let house = house_coinche();
+        let mut seed = 0x7A03u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut facts_seen = 0;
+        for _ in 0..2_000 {
+            let mut deck: Vec<u8> = (0..32).collect();
+            for k in (1..32).rev() {
+                deck.swap(k, next() % (k + 1));
+            }
+            let hands = core::array::from_fn(|p| deck[p * 8..p * 8 + 8].iter().fold(0u32, |a, &c| a | 1 << c));
+            let mut state = make_playing_state(TRUMP_ALL, hands);
+            state.ruleset = house;
+            while state.phase == Phase::Playing {
+                let mask = legal_plays(&state);
+                let card = (0..32u8).filter(|&c| mask >> c & 1 == 1).nth(next() % mask.count_ones() as usize).unwrap();
+                apply_play(&mut state, card);
+                let facts = belote_facts(&state);
+                facts_seen += usize::from(!facts.is_empty());
+                assert!(facts.allows(&state.hands), "{state:?}");
+            }
+        }
+        assert!(facts_seen > 1000, "{facts_seen}");
     }
 }

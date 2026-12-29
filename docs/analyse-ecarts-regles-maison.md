@@ -63,7 +63,7 @@ relatives à `colver-core/src/`.
 | Donneur initial aléatoire, rotation y compris donne annulée | `game_loop::play_match` : `dealer = (dealer+1)%4` à chaque donne, annulées comprises ; donneur initial fourni par l'appelant | Conforme (le tirage initial revient à la session) |
 | Distribution 3 + 2 + 3 | mélange uniforme puis 8 cartes consécutives | Conforme en distribution (équivalent statistiquement). Seul l'affichage/animation est concerné. |
 | Valeurs et forces atout couleur et hors atout | `TRUMP_POINTS`, `PLAIN_POINTS`, `TRUMP_STRENGTH` (`engine/card.rs`) | Conforme |
-| TA (6/5/3/1/14/9/0/0) et SA (19/10/4/3/2/0/0/0), 152 + 10 | `enum ContractType { Color(Suit) }` à une seule variante ; `trump_suit()` fait `debug_assert!(trump < 4)` | **TRU-01** : `ContractType::{AllTrump, NoTrump}`, contrat codé `trump` = 4 (TA) ou 5 (SA), valeurs et gagnant du pli par mode. Restent la légalité (TRU-02), les belotes (TRU-03), les enchères (TRU-04) et la recherche (TRU-05), qui supposent encore `trump < 4` |
+| TA (6/5/3/1/14/9/0/0) et SA (19/10/4/3/2/0/0/0), 152 + 10 | `enum ContractType { Color(Suit) }` à une seule variante ; `trump_suit()` fait `debug_assert!(trump < 4)` | **TRU-01** : `ContractType::{AllTrump, NoTrump}`, contrat codé `trump` = 4 (TA) ou 5 (SA), valeurs et gagnant du pli par mode. La légalité (TRU-02) et les belotes (TRU-03) sont faites ; restent les enchères (TRU-04) et la recherche (TRU-05), qui supposent encore `trump < 4` |
 
 ### 2.2 Enchères (BID-01 à BID-11)
 
@@ -112,8 +112,8 @@ temporalité et l'information (machine d'état, vues, déterminisation, observat
 |---|---|---|
 | R + D d'atout chez un même joueur = 20, annonces dans n'importe quel ordre | `check_belote` détecte automatiquement au premier des deux honneurs | Conforme (si ARB-04 confirme la détection automatique) |
 | Belote **protégée** pour son camp, même en chute ou contrat multiplié | en chute ou sous coinche, toute la belote va au camp gagnant | **Écart** (score) |
-| TA : une belote par couleur, jusqu'à 4 (80 points) | un seul état `belote[team]` lié à l'atout | Absent |
-| SA : aucune belote | sans objet aujourd'hui | Absent |
+| TA : une belote par couleur, jusqu'à 4 (80 points) | un seul état `belote[team]` lié à l'atout | **TRU-03** : `GameState::all_trump_belotes` (une par couleur), `belote_in_suit`, `belote_bonus` et `final_belote` par couleur ; `belote_facts` couleur par couleur |
+| SA : aucune belote | sans objet aujourd'hui | **TRU-03** : `check_belote`, `final_belote` et `belote_facts` ne comptent et ne déduisent rien en SA |
 
 Couplage à surveiller : `play::belote_facts` déduit des contraintes sur les mains cachées à partir
 du caractère **obligatoire** de l'annonce (l'absence d'annonce prouve qu'on n'a pas l'autre

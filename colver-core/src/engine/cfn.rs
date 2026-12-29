@@ -591,6 +591,7 @@ fn replay_tricks(state: &mut GameState, trick_cards: &[Card]) -> Result<(), CfnE
     state.voids = [0; 4];
     state.belote = [0; 2];
     state.belote_player = [0; 2];
+    state.all_trump_belotes = 0;
     state.trick_history = [[EMPTY; 4]; 8];
     state.trick_winners = 0;
 
