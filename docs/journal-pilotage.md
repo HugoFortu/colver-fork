@@ -166,3 +166,15 @@ dans la branche du ticket suivant.
   vérifications de la CI sans erreur. Benchmark sans régression.
 - Rebasée sur `master` après la fusion de #38, sans conflit. Le code mesuré (3a76e8c) est
   identique, à l'arbre près, au commit rebasé 9e15daf : la mesure porte désormais ce sha.
+- PR #39 : CI verte au premier passage (« Rust — check & tests » 9 min 0 s, « La roue se
+  construit » 1 min 6 s), fusionnée le 29/12/2026 (026ee0d).
+
+### CLA-04 · Classique avec annonces
+- Branche `feat/classic-announcements`, partie de CLA-03 (PR #39) avant sa fusion.
+- Aucune règle à trancher (§7.3, ARB-08) et aucun code moteur à écrire : le barème de CLA-02
+  et la déclaration d'ANN-03 couvraient déjà le profil. Le ticket se réduit aux tests de bout
+  en bout, à l'arène (le profil force désormais les annonces) et aux specs des bots.
+- Mesure : 0 faute sur 2 000 tables, P0 +21,4 par donne [18,6 ; 24,2]. Mesurée sur l'arbre
+  non commité, dont le code est identique au commit 74ddbd4 porté par la mesure.
+- Tests locaux : moteur 530 réussis / 0 échec / 53 ignorés (corpus compris), session 81,
+  vérifications de la CI sans erreur.

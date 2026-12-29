@@ -167,7 +167,7 @@ source other than `uniform`, all of them trained under `upstream_legacy`; the pa
 already rejects such a file. `arena/bots/house_coinche_p0.toml` (heuristic bidding,
 IS-DD on uniform worlds) and `arena/bots/house_coinche_fallback.toml` (heuristic
 bidding, `rule` play) are the two `house_coinche` bots; both also declare
-`house_classic` (CLA-03). Note that `heuristic` play
+`house_classic` (CLA-03) and `house_classic_announcements` (CLA-04). Note that `heuristic` play
 reads all four hands (it was written for rollouts); at a table it only ever sees a
 masked position, so `rule` is the hidden-information choice.
 

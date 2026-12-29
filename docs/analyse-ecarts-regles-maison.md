@@ -183,7 +183,8 @@ rapporte aucune prime (S10, S11 : base 162), alors qu'un capot réalisé par la 
   la déterminisation doit la placer chez le preneur. **Donne et prise faites (CLA-01)** :
   `Phase::Taking`, actions de prise, retourne et ordre du talon dans `GameState::turn_up`
   (96 octets). **Barème fait (CLA-02)** : `classic_score`, S15 verte. **Bots faits (CLA-03)** : heuristique de prise, retourne
-  placée chez le preneur dans les mondes, arène classique sans faute.
+  placée chez le preneur dans les mondes, arène classique sans faute. **Avec annonces (CLA-04)** :
+  non-transfert et capot de la défense vérifiés de bout en bout, arène sans faute.
 
 ### 2.8 Fin de match
 

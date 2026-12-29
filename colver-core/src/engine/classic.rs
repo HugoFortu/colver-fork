@@ -544,6 +544,97 @@ mod tests {
         assert!(checked > 2000, "{checked}");
     }
 
+    /// CLA-04 (ARB-08) : 3 000 donnes classiques avec annonces, jouées jusqu'au bout. Le
+    /// score porte les annonces retenues ; en chute, celles du preneur ne vont à personne
+    /// (pas de transfert, écart assumé à Belote.com) ; un capot de la défense lui vaut 252.
+    #[test]
+    fn classic_announcements_are_not_transferred_and_defense_capot_scores_252() {
+        use crate::announce::default_declaration;
+        use crate::scoring::{score_deal, DealOutcome};
+        use crate::ruleset::ScoringPolicy;
+        let mut rng = StdRng::seed_from_u64(0xC1A_0401);
+        let (mut lost, mut kept, mut defense_kept) = (0, 0, 0);
+        for deal in 0..3000u32 {
+            let mut s = deal_random_turn_up((deal % 4) as u8, classic(true), &mut rng);
+            apply_take(&mut s, if deal % 3 == 0 { TAKE_PASS } else { TAKE }).unwrap();
+            while s.phase == Phase::Taking {
+                let legal = legal_takes(&s);
+                let choice = (0..NUM_TAKE_ACTIONS as u8).filter(|a| legal & 1 << a != 0 && *a != TAKE_PASS).next();
+                apply_take(&mut s, choice.unwrap_or(TAKE_PASS)).unwrap();
+            }
+            while !s.is_terminal() {
+                let action = if s.awaiting_declaration() {
+                    default_declaration(&s)
+                } else {
+                    let options: Vec<Card> = CardIter(s.legal_actions() as u32).collect();
+                    options[rng.gen_range(0..options.len())]
+                };
+                step_v2(&mut s, action).unwrap();
+            }
+            if s.contract.value == 0 {
+                continue;
+            }
+            let retained = s.retained_announcements().points.map(|p| p as i16);
+            let b = s.deal_breakdown().unwrap();
+            assert_eq!(b, score_deal(ScoringPolicy::Classic, &DealOutcome::from_state(&s)).unwrap());
+            let taker = s.contract.team as usize;
+            let defense = 1 - taker;
+            if b.made {
+                assert_eq!(b.announcements, retained);
+                kept += usize::from(retained[taker] > 0);
+            } else {
+                // Chute : T = B_T, les annonces du preneur ne sont ni comptées ni transférées.
+                assert_eq!((b.announcements[taker], b.credited[taker]), (0, b.belote[taker]));
+                let capot = if s.tricks_won[defense] == 8 { 90 } else { 0 };
+                assert_eq!(b.credited[defense], 162 + b.belote[defense] + retained[defense] + capot);
+                lost += usize::from(retained[taker] > 0);
+                defense_kept += usize::from(retained[defense] > 0);
+            }
+        }
+        assert!(lost > 20 && kept > 50 && defense_kept > 10, "{lost} {kept} {defense_kept}");
+    }
+
+    /// CLA-04 : capot de la défense dans une donne classique jouée. Est-Ouest ont les huit
+    /// trèfles et tous les maîtres ; Nord prend à trèfle au second tour sans en avoir. Quoi
+    /// qu'on joue, la défense fait les huit plis : 162 + 90, plus ses annonces et sa belote.
+    #[test]
+    fn a_played_defense_capot_scores_252_plus_announcements() {
+        use crate::announce::default_declaration;
+        // Mains finales : Nord 7 8 9♠, 7 8♥, 7 8 9♦ (7♦ retourné) ; Sud V D♠, 9 V D♥, V D R♦ ;
+        // Est R 10 A♠, A♥, 7 8 9 V♣ ; Ouest D R♥, 10 A♦, D R 10 A♣. Donneur Ouest : Nord
+        // reçoit le complément le premier (deux cartes), puis Est, Sud, Ouest (trois).
+        let first = [[0u8, 1, 2, 8, 9], [7, 6, 5, 15, 24], [3, 4, 10, 11, 12], [14, 13, 23, 22, 28]];
+        let mut deck: Vec<Card> = first.concat();
+        deck.push(16);
+        deck.extend([17, 18, 25, 26, 27, 19, 20, 21, 29, 30, 31]);
+        let deck: [Card; 32] = deck.try_into().unwrap();
+        let mut rng = StdRng::seed_from_u64(0xC1A_0402);
+        for _ in 0..20 {
+            let mut s = deal_turn_up(3, &deck, classic(true));
+            for _ in 0..4 {
+                apply_take(&mut s, TAKE_PASS).unwrap();
+            }
+            apply_take(&mut s, CHOOSE_TRUMP + 3).unwrap();
+            assert_eq!((s.last_bidder, s.contract.trump), (0, 3));
+            assert_eq!(s.hands[3], (1 << 13) | (1 << 14) | (1 << 22) | (1 << 23) | (0xF << 28));
+            while !s.is_terminal() {
+                let action = if s.awaiting_declaration() {
+                    default_declaration(&s)
+                } else {
+                    let legal: Vec<Card> = CardIter(s.legal_actions() as u32).collect();
+                    legal[rng.gen_range(0..legal.len())]
+                };
+                step_v2(&mut s, action).unwrap();
+            }
+            assert_eq!(s.tricks_won, [0, 8]);
+            let b = s.deal_breakdown().unwrap();
+            let a = s.retained_announcements().points.map(|p| p as i16);
+            assert!(!b.made);
+            assert_eq!((b.capot_bonus, b.announcements[0]), ([0, 90], 0));
+            assert_eq!(b.credited, [b.belote[0], 252 + b.belote[1] + a[1]]);
+        }
+    }
+
     #[test]
     fn turn_up_cards_redo_the_deal() {
         let mut rng = StdRng::seed_from_u64(0xC1A_0007);
