@@ -212,4 +212,14 @@ dans la branche du ticket suivant.
 - Mesure surveillée de 5 minutes sous le harnais : état thermique resté normal, aucune pause, mémoire disponible jamais sous 39 %.
 - Imprévus : aucun, hors une erreur de mes propres commandes de test (découpage de variable sous zsh), corrigée avant le commit.
 - Rien n'est installé dans le système. L'agent `launchd` ne sera activé par le propriétaire qu'en ML-03, avec une première nuit d'1 h.
+- PR #42 : CI verte au premier passage (« Rust — check & tests » 9 min 20 s, « La roue se
+  construit » 1 min 0 s), fusionnée le 29/12/2026 (26f538d).
+
+### ML-02 · Schémas versionnés et manifeste
+- Branche `feat/ml-02`, partie de `master` après la fusion de #42.
+- Imprévus :
+  - deux tests mal écrits de ma part, corrigés : second tour de prise trop rare dans l'échantillon, et une spec qui déclarait un profil non couvert, alors que `from_toml_str` la refuse à bon droit ;
+  - aucun défaut du moteur.
+- L'observation des enchères sous tes règles est reportée en ML-03, où se choisira la méthode d'apprentissage des enchères. Point signalé au propriétaire.
+- Tests locaux : moteur 547 réussis / 0 échec / 53 ignorés (corpus compris), session 81, vérifications de la CI sans erreur, `check_export.py` 3/3.
 

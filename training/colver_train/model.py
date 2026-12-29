@@ -6,6 +6,7 @@ pour chaque couche cachée W (sortie × entrée, l'ordre de PyTorch), b, gamma, 
 de la sortie.
 """
 
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -41,3 +42,47 @@ def export_raw(model: DmcNet, path: Path) -> int:
     flat = np.concatenate([p.detach().float().cpu().numpy().ravel() for p in parts]).astype("<f4")
     path.write_bytes(flat.tobytes())
     return flat.size
+
+
+# ---- Manifeste (ML-02), le format de colver-core/src/ml/manifest.rs ----
+
+PLAY_OBS_V2 = ("play_v2", 532)
+PLAY_CARDS = ("play_cards_32", 32)
+
+
+def fnv1a64(data: bytes) -> int:
+    """FNV-1a 64 bits, la même que le moteur."""
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def engine_commit(root: Path) -> str:
+    try:
+        sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True,
+                             text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return sha + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def write_manifest(weights: Path, hidden: int, profiles: list[str], commit: str, license: str = "MIT",
+                   extra: dict[str, str] | None = None, obs=PLAY_OBS_V2, actions=PLAY_CARDS) -> Path:
+    """Écrit `<poids>.manifest` pour un réseau DMC exporté par `export_raw`."""
+    data = weights.read_bytes()
+    lines = [
+        "colver-weights-manifest", "schema=1", "model=dmc_play", "architecture=dmc_mlp", f"hidden={hidden}",
+        f"obs_schema={obs[0]}", f"obs_dim={obs[1]}", f"action_schema={actions[0]}", f"profiles={','.join(profiles)}",
+        f"weights_bytes={len(data)}", f"weights_fnv1a64={fnv1a64(data):016x}", f"engine_commit={commit}",
+        f"license={license}",
+    ]
+    for key, value in (extra or {}).items():
+        if not key.startswith(("metric.", "note.")):
+            raise ValueError(f"clé libre « {key} » : metric.* ou note.* seulement")
+        lines.append(f"{key}={value}")
+    path = weights.with_name(weights.name + ".manifest")
+    path.write_text("\n".join(lines) + "\n")
+    return path

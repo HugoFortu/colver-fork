@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::belief_net::BeliefNet;
 use crate::bid_net::BidNet;
 use crate::dmc_net::DmcNet;
+use crate::ml::manifest::Manifest;
 use crate::playgen::infer::PlaygenModel;
 
 use super::AgentError;
@@ -31,23 +32,54 @@ fn read_floats(path: &str) -> std::io::Result<Vec<f32>> {
 
 // ── DMC play nets ────────────────────────────────────────────────────
 
-/// Raw weights of a DMC play net plus the shape auto-detected from the file.
+/// Raw weights of a DMC play net plus their shape: read from the manifest when
+/// the file has one (ML-02), auto-detected from the file size otherwise (the
+/// upstream_legacy formats).
 pub struct DmcWeights {
     floats: Vec<f32>,
     pub hidden: usize,
-    /// 411 = canonical (`OBS_DIM_TR`), 415 = legacy. Determines whether the
-    /// caller must convert masks and actions between canonical and physical
-    /// suit space — see [`super::dmc::DmcPlayer`].
+    /// 411 = canonical (`OBS_DIM_TR`), 415 = legacy, 532 = `play_v2` (manifest
+    /// only). Determines which observation the caller writes and whether it must
+    /// convert masks and actions between canonical and physical suit space — see
+    /// [`super::dmc::DmcPlayer`].
     pub obs_dim: usize,
     pub dueling: bool,
+    /// The manifest, for files that have one (`<weights>.manifest`).
+    pub manifest: Option<Manifest>,
 }
 
 impl DmcWeights {
     fn load(path: &str) -> std::io::Result<Self> {
+        let invalid = |e: String| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+        if let Some(manifest) = crate::ml::manifest::read_for(path).map_err(|e| invalid(e.to_string()))? {
+            return Self::from_manifest(path, manifest).map_err(invalid);
+        }
         let net = DmcNet::load(path)?;
         let (hidden, obs_dim, dueling) = (net.hidden(), net.obs_dim(), net.is_dueling());
         drop(net);
-        Ok(DmcWeights { floats: read_floats(path)?, hidden, obs_dim, dueling })
+        Ok(DmcWeights { floats: read_floats(path)?, hidden, obs_dim, dueling, manifest: None })
+    }
+
+    /// Weights described by a manifest: nothing is guessed from the file size.
+    fn from_manifest(path: &str, manifest: Manifest) -> Result<Self, String> {
+        use crate::ml::{manifest::Architecture, schema};
+        if manifest.architecture != Architecture::DmcMlp
+            || manifest.actions != schema::PLAY_CARDS
+            || manifest.obs != schema::PLAY_OBS_V2
+        {
+            return Err(format!(
+                "{path}: a DMC play net needs dmc_mlp, play_v2 and play_cards_32, the manifest says {}, {} and {}",
+                manifest.architecture.name(),
+                manifest.obs.name,
+                manifest.actions.name
+            ));
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        manifest.verify(&bytes).map_err(|e| format!("{path}: {e}"))?;
+        let floats: Vec<f32> =
+            bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        DmcNet::from_floats(&floats, manifest.hidden, manifest.obs.dim, false).map_err(|e| e.to_string())?;
+        Ok(DmcWeights { floats, hidden: manifest.hidden, obs_dim: manifest.obs.dim, dueling: false, manifest: Some(manifest) })
     }
 
     /// Les flottants bruts, pour un backend qui construit ses propres tenseurs
