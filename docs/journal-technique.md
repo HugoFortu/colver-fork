@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 494 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | ANN-01 |
+| `cargo test -p colver-core` | 497 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | ANN-02 |
 | `cargo test -p colver-session` | 69 passés, 0 échec | TRU-06 |
 
 ## Évolution de la baseline de `colver-core`
@@ -44,6 +44,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-07 | 485 | 56 |
 | TRU-06 | 491 | 56 |
 | ANN-01 | 494 | 56 |
+| ANN-02 | 497 | 56 |
 
 ## Choix par ticket
 
@@ -240,4 +241,10 @@ Les autres historiques ont leur propre fichier :
 - `Combination::points(trump)` porte le barème : tierce 20, cinquante 50, cent (5 à 8) 100. Carrés selon ARB-02 : V 200, 9 150, A/10/R/D 100 à l'atout couleur et en TA ; A 200, 10 150, R/D/V/9 100 en SA. `Combination::cards()` rend les cartes, pour la déterminisation d'ANN-05.
 - Pas d'allocation : `Combinations` tient dans un tableau de quatre (au plus deux suites et deux carrés dans huit cartes), pour servir plus tard dans la recherche.
 - Tests : cas du règlement ; carré et suite qui partagent une carte ; 200 000 mains comparées à une référence naïve (toutes les suites de 3 à 8 non prolongeables), dont la moitié tirée dans deux couleurs seulement pour multiplier les suites longues.
+
+### ANN-02 · Comparaison et attribution
+- `Combination::compare(other, trump)` compare une clé de force : valeur, puis carré avant suite (le cas ne se pose qu'à 100), puis hauteur, puis suite d'atout à l'atout couleur. La hauteur d'un carré est son rang hors atout : le rang moteur est déjà dans l'ordre 9 < V < D < R < 10 < A. Celle d'une suite est sa plus haute carte dans l'ordre naturel. La longueur ne départage pas ; en TA et SA, aucune couleur n'a la priorité. `Equal` ne se produit qu'entre deux suites de même valeur et même hauteur, aucune d'atout.
+- `best(hand, trump)` donne l'annonce d'un joueur (ARB-03). `attribute(declared, trump)` donne les annonces retenues par siège et les points par camp. Un camp strictement meilleur valide toutes ses annonces ; à égalité des meilleures, seules les annonces de force maximale sont retenues, dans les deux camps.
+- Règle ajoutée par la politique de repli, **ARB-14** (§9) : entre carrés de même valeur, l'ordre hors atout A > 10 > R > D > V > 9. En SA, cela donne R > D > V > 9 pour les carrés à 100. Le §5 n'écrivait que « A > 10 > R > D », c'est-à-dire l'ordre de la couleur, et aucune source ne traite le SA. À valider par le propriétaire.
+- Tests : les trois tests complémentaires du §8 (tierces égales, deux cents égaux et tierce perdue, suites longue et courte), le camp strictement meilleur, la hiérarchie complète (dont ARB-14) et la meilleure annonce d'une main. Une erreur dans mon propre attendu a été corrigée en écrivant le test : en SA, un carré de 9 vaut 100 et bat un cent.
 
