@@ -33,6 +33,24 @@ pub(crate) fn declare_for_the_player(state: &mut GameState) -> bool {
     true
 }
 
+/// Début de donne des joueurs, sur la position que `view` leur montre. En belote classique,
+/// la donne commence pour eux une fois la prise faite et les mains complètes (CLA-03) : ils
+/// n'observent pas les paroles de prise, publiques et déjà dans l'état (contrat, preneur,
+/// retourne), et la prise se décide sans eux (`classic_take`). Rien à faire pendant la prise.
+pub fn init_players(players: &mut [Box<dyn Player>; 4], state: &GameState, view: impl Fn(&GameState, u8) -> GameState) {
+    if state.phase == Phase::Taking {
+        return;
+    }
+    for (seat, p) in players.iter_mut().enumerate() {
+        p.init_deal(&view(state, seat as u8));
+    }
+}
+
+/// La dernière action a-t-elle clos la prise de la classique ?
+pub fn take_completed(before: &GameState, after: &GameState) -> bool {
+    before.phase == Phase::Taking && after.phase == Phase::Playing
+}
+
 /// Play one deal to completion, from a state that has just been dealt.
 ///
 /// `ctx` carries the running match score in and the deal's action tracking
@@ -43,9 +61,7 @@ pub fn play_deal(
     ctx: &mut MatchContext,
 ) -> Result<DealScore, AgentError> {
     ctx.reset_deal(state.dealer);
-    for p in players.iter_mut() {
-        p.init_deal(state);
-    }
+    init_players(players, state, |s, _| *s);
 
     while !state.is_terminal() {
         if declare_for_the_player(state) {
@@ -55,11 +71,16 @@ pub fn play_deal(
         let before = *state;
         let action = players[seat as usize].action(&before, ctx)?;
 
-        for p in players.iter_mut() {
-            p.observe(&before, seat, action);
+        if before.phase != Phase::Taking {
+            for p in players.iter_mut() {
+                p.observe(&before, seat, action);
+            }
         }
         ctx.track(&before, action);
         crate::bid_schema::step_v2(state, action).map_err(|e| AgentError::Unsupported(e.to_string()))?;
+        if take_completed(&before, state) {
+            init_players(players, state, |s, _| *s);
+        }
     }
 
     let score = state.deal_score();
@@ -74,9 +95,7 @@ pub fn play_deal_traced(
     ctx: &mut MatchContext,
 ) -> Result<(DealScore, Vec<(u8, crate::agent::Decision)>), AgentError> {
     ctx.reset_deal(state.dealer);
-    for p in players.iter_mut() {
-        p.init_deal(state);
-    }
+    init_players(players, state, |s, _| *s);
 
     let mut trace = Vec::new();
     while !state.is_terminal() {
@@ -89,11 +108,16 @@ pub fn play_deal_traced(
         let action = decision.action;
         trace.push((seat, decision));
 
-        for p in players.iter_mut() {
-            p.observe(&before, seat, action);
+        if before.phase != Phase::Taking {
+            for p in players.iter_mut() {
+                p.observe(&before, seat, action);
+            }
         }
         ctx.track(&before, action);
         crate::bid_schema::step_v2(state, action).map_err(|e| AgentError::Unsupported(e.to_string()))?;
+        if take_completed(&before, state) {
+            init_players(players, state, |s, _| *s);
+        }
     }
 
     let score = state.deal_score();

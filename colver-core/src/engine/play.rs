@@ -654,6 +654,8 @@ pub fn belote_facts(state: &GameState) -> BeloteFacts {
     }
     // Annonces révélées (ANN-05) : leurs cartes encore en main sont chez leur auteur.
     crate::announce::revealed_facts(state, &mut facts.held, &mut facts.banned);
+    // Retourne de la classique (CLA-03) : chez le preneur tant qu'il ne l'a pas jouée.
+    crate::classic::revealed_facts(state, &mut facts.held, &mut facts.banned);
     facts
 }
 

@@ -78,9 +78,7 @@ pub fn play_deal_hidden(
     ctx: &mut MatchContext,
 ) -> DealRun {
     ctx.reset_deal(state.dealer);
-    for (seat, p) in players.iter_mut().enumerate() {
-        p.init_deal(&masked_view(state, seat as u8, None));
-    }
+    crate::game_loop::init_players(players, state, |s, seat| masked_view(s, seat, None));
     let mut decisions = Vec::new();
     let mut faults = Vec::new();
     while !state.is_terminal() {
@@ -89,9 +87,14 @@ pub fn play_deal_hidden(
         }
         let seat = state.current_player();
         let before = *state;
-        let bidding = before.phase == Phase::Bidding;
+        // Enchères ou prise de la classique : une parole, pas une carte.
+        let bidding = matches!(before.phase, Phase::Bidding | Phase::Taking);
         // Enchères au schéma v2 (TA, SA, générale, TRU-06) ; cartes en 32 bits.
-        let legal = if bidding { crate::bid_schema::legal_bid_mask(&before).0 } else { u128::from(before.legal_actions()) };
+        let legal = if before.phase == Phase::Bidding {
+            crate::bid_schema::legal_bid_mask(&before).0
+        } else {
+            u128::from(before.legal_actions())
+        };
         let view = masked_view(&before, seat, None);
         let started = Instant::now();
         let answer = catch_unwind(AssertUnwindSafe(|| players[seat as usize].action(&view, ctx)));
@@ -113,12 +116,18 @@ pub fn play_deal_hidden(
             }
         };
         decisions.push(DecisionLog { seat, bidding, forced: legal.count_ones() == 1, micros });
-        for (s, p) in players.iter_mut().enumerate() {
-            let forced = (!bidding && s as u8 != seat).then_some((seat, action));
-            p.observe(&masked_view(&before, s as u8, forced), seat, action);
+        if before.phase != Phase::Taking {
+            for (s, p) in players.iter_mut().enumerate() {
+                let forced = (!bidding && s as u8 != seat).then_some((seat, action));
+                p.observe(&masked_view(&before, s as u8, forced), seat, action);
+            }
         }
         ctx.track(&before, action);
         crate::bid_schema::step_v2(state, action).expect("action vérifiée contre le masque");
+        // Classique : les joueurs commencent la donne une fois la prise faite (CLA-03).
+        if crate::game_loop::take_completed(&before, state) {
+            crate::game_loop::init_players(players, state, |s, seat| masked_view(s, seat, None));
+        }
     }
     let passed_out = state.contract.value == 0;
     let score = state.deal_score();
@@ -206,7 +215,12 @@ fn mix(seed: u64, index: u64) -> u64 {
 /// La donne `index` de la série : mêmes mains et même donneur aux deux tables.
 pub fn paired_deal_state(config: &PairedConfig, index: u32) -> GameState {
     let mut rng = StdRng::seed_from_u64(mix(config.seed, u64::from(index)));
-    let mut state = GameState::deal_random((index % 4) as u8, &mut rng);
+    let dealer = (index % 4) as u8;
+    // Belote classique : cinq cartes, la retourne et le talon (CLA-03).
+    if config.ruleset.rules().deal == crate::ruleset::DealPolicy::TurnUp {
+        return crate::classic::deal_random_turn_up(dealer, config.ruleset.id(), &mut rng);
+    }
+    let mut state = GameState::deal_random(dealer, &mut rng);
     state.ruleset = config.ruleset.id();
     state
 }

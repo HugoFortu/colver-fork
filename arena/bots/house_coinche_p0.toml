@@ -9,7 +9,7 @@
 # Mode compte (`time_ms = 0`) : le même nombre de mondes à chaque coup, donc des
 # résultats reproductibles. `parallel = false` : l'arène occupe déjà les cœurs
 # avec des donnes en parallèle.
-profiles = "house_coinche, upstream_legacy"
+profiles = "house_coinche, house_classic, upstream_legacy"
 
 [bid]
 strategy = "heuristic"

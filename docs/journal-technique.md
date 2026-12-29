@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 523 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | CLA-02 |
+| `cargo test -p colver-core` | 528 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | CLA-03 |
 | `cargo test -p colver-session` | 80 passés, 0 échec | CLA-02 |
 
 ## Évolution de la baseline de `colver-core`
@@ -51,6 +51,7 @@ Les autres historiques ont leur propre fichier :
 | CON-01 | 511 | 54 |
 | CLA-01 | 519 | 54 |
 | CLA-02 | 523 | 53 |
+| CLA-03 | 528 | 53 |
 
 ## Choix par ticket
 
@@ -347,4 +348,14 @@ Les autres historiques ont leur propre fichier :
 - Refusés (`Unsupported`) : tout contrat autre qu'une prise, et tout contre.
 - Le barème lit déjà les annonces. Leur bout en bout en classique (déclaration, bots) reste à CLA-04.
 - Tests : S15 active ; formules et refus en test unitaire ; propriété (jamais négatif, réussite ⇔ P_T ≥ 82) ; les 3 000 donnes classiques de CLA-01 sont désormais marquées ; une donne classique se joue jusqu'au bout dans la session.
+
+### CLA-03 · Bots classique
+- **Heuristique de prise** (`bid/classic_take.rs`), commune à tous les bots : force de la main (cinq cartes et la retourne, que le preneur recevra) pour un atout donné. Elle compte les atouts (valet 20, 9 14, as 11, 10 10, roi 4, dame 3, 7 et 8 2), 8 par atout au-delà du deuxième, 11 par as d'à-côté, 5 par 10 gardé par l'as. On prend à partir de 40 : la retourne au premier tour, la meilleure autre couleur au second. Le joueur composite l'appelle pendant `Phase::Taking`, quelle que soit sa stratégie d'enchère : aucun modèle n'a été entraîné pour la classique.
+- **Boucles** (`game_loop::play_deal`, `play_deal_traced`, `arena::play_deal_hidden`, bots de la session) : les joueurs commencent la donne une fois la prise faite (`init_players` après `take_completed`), sur la main complète. Ils n'observent pas les paroles de prise, publiques et déjà dans l'état. Sans cela, IS-DD aurait initialisé ses croyances sur cinq cartes.
+- **Déterminisation et croyances** : `classic::revealed_facts`, appelée depuis `play::belote_facts`, met la retourne chez le preneur (`held`) et l'interdit aux autres (`banned`) tant qu'elle n'est pas jouée. Tout ce qui lit ces faits la respecte : les trois déterminisations, la source uniforme, `retain_valid` et les croyances.
+- **Arène** : `paired_deal_state` donne à la retourne sous un profil classique. Les deux bots de tes règles déclarent `house_classic`. La session décide la prise par le joueur principal du bot (`from_engine` traduit les indices de prise).
+- **Correctif trouvé en mesurant**, commit séparé : sous la coinche de tes règles, `score_deal` marquait une donne annulée comme la chute d'un contrat à 0 ([0, 162]), et la classique la refusait (l'arène paniquait en fin de donne passée). §7.4 : aucun score. La session n'était pas touchée, elle teste l'annulation avant de marquer. Les écarts appariés mesurés jusqu'ici (AGT-01, TRU, ANN-05) ne sont pas biaisés : les deux bots comparés enchérissent de la même façon, donc une donne passée l'est aux deux tables et ses 162 points s'annulent dans l'écart. Seuls les scores absolus par table l'étaient. `upstream_legacy` est inchangé ; son barème dit toujours `made` sur une donne sans contrat.
+- **Mesure** (`docs/measurements/index.jsonl`, 1 000 donnes appariées, graine 2026, `house_classic`) : 0 faute sur 2 000 tables. P0 devance le secours de +20,1 points par donne, IC 95 % [17,5 ; 22,8]. Contrats réussis : 93,0 % contre 78,4 %. **306 tables passées (15 %)** : l'heuristique de prise est prudente. Le seuil n'a pas été réglé, faute de mesure qui compare deux seuils (même heuristique des deux côtés de l'arène).
+- **Benchmark**, en alternance avec CLA-01 (deux passes chacun, ns par rollout) : 840–885 / 1310–1313 / 1375–1394 / 1211, contre 840–853 / 1306–1315 / 1380–1392 / 1220–1233. Pas de régression.
+- **Tests** : force et seuil sur des mains choisies, prise aux deux tours sur un paquet arrangé, 4 000 donnes au hasard (toujours légale, plus de 60 % prises), mondes après la prise (trois déterminisations, source uniforme, rejet par `retain_valid`), donnes classiques entières jouées par des bots de session (spec de secours et bot heuristique).
 
