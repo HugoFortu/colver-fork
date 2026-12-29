@@ -42,3 +42,10 @@ dans la branche du ticket suivant.
   V9 secs et quatre valets : à montant égal, la couche choisit désormais TA/SA.
 - Mesure en arène rejouée sur le commit propre (bc633b6), résultats identiques au premier passage.
 
+- PR #30 : CI verte (« Rust — check & tests » 9 min 28 s, « La roue se construit » 1 min 2 s),
+  fusionnée le 29/12/2026 (3590e16).
+
+### ANN-01 · Détection des combinaisons d'annonces
+- Branche `feat/announcements-detection`, partie de TRU-06 avant sa fusion puis rebasée sur
+  master (3590e16), sans conflit. Tests locaux : moteur 494 réussis / 0 échec / 56 ignorés.
+- Imprévu mineur : `Suit` n'implémente pas `Hash`, la dérivation a été retirée de `Combination`.

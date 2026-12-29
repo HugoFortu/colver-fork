@@ -106,6 +106,11 @@ Rien n'existe : ni détection, ni phase de déclaration, ni comparaison, ni scor
 autonome (fonctions pures) pour la détection et la comparaison, et le plus transversal pour la
 temporalité et l'information (machine d'état, vues, déterminisation, observations).
 
+**ANN-01** : `engine/announce.rs` détecte les combinaisons d'une main. Suites maximales sur l'ordre
+naturel (7 8 9 10 V D R A), carrés de 9 à A (7 et 8 interdits), chevauchements permis, barème des
+carrés par mode (ARB-02). Restent la comparaison et l'attribution (ANN-02), la phase de déclaration
+(ANN-03), le score (ANN-04), les bots et la recherche (ANN-05).
+
 ### 2.5 Belote
 
 | Règle maison | Colver | Statut |
