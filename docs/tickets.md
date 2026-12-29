@@ -37,6 +37,7 @@ Lot 7  Annonces       ANN-01 → ANN-02 → ANN-03 → ANN-04 ; ANN-05
 Lot 8  Contrée        CON-01
 Lot 9  Classique      CLA-01 → CLA-02 ; CLA-03 ; CLA-04
 Transverse            X-01 (CFN v2)            P1 : ML-01 → ML-02 → ML-03
+Lot 10 Livraison app  REL-01 ; OPEN-01 (accord du propriétaire)
 ```
 
 **Ordre validé par le propriétaire le 21 décembre 2026 (cahier §12 mis à jour).** D'abord la
@@ -430,6 +431,31 @@ Heuristique de prise ; déterminisation plaçant la retourne chez le preneur.
 Ajouter profil, mode d'atout, générale, annonces, retourne et historique d'enchères ; versionner le
 format ; lire sans changement les CFN v1.  
 **Tests** : round-trip CFN v1 et v2 ; fixtures de bout en bout rejouables.
+
+## Lot 10 — Livraison à `belote-app`
+
+Ajouté le 29/12/2026, à la création du dépôt `belote-app` (privé), dont ces deux tickets bloquent le
+découpage (`belote-app/docs/tickets.md`).
+
+### REL-01 · Roue publiée sur tag — S
+**Dépend de** : SES-06.  
+Un tag `fork-vX.Y.Z` construit la roue `colver` (abi3) pour Linux x86_64 et aarch64 (le VPS) et macOS
+arm64 (le développement), et l'attache à une release GitHub du fork avec ses empreintes SHA-256. Jamais
+sur PyPI : le nom `colver` appartient à upstream, et `publish.yml` reste inerte (T-002). La roue ne
+contient pas le site (même contrôle qu'en CI).  
+**Acceptation** : la roue téléchargée depuis la release s'installe dans un environnement neuf et joue
+une partie `upstream_legacy` complète via `colver.session`.  
+**Tests** : job de release vérifié sur un tag de test ; empreintes publiées identiques aux fichiers.
+
+### OPEN-01 · Ouverture des profils de tes règles — S
+**Dépend de** : fin du développement du moteur, **accord explicite du propriétaire**.  
+`Ruleset::new` accepte les profils `house_*` et leurs options valides ; la session et les bindings les
+exposent. Les profils restent refusés d'ici là, comme décidé par le propriétaire.  
+**Acceptation** : chaque profil P0 se crée depuis Python ; une combinaison invalide reste refusée avec
+un message.  
+**Tests** : création de chaque profil via `colver.session` ; refus des combinaisons hors profil.
+
+---
 
 ### P1 — Neuronal
 
