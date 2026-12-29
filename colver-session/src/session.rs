@@ -1273,5 +1273,33 @@ pub(crate) mod tests {
             assert_eq!((m.score(Team::Ns), m.score(Team::Ew)), (result.scores.ns, result.scores.ew));
         }
     }
+
+    /// CLA-04 : classique avec annonces dans la session. Après la prise, chaque siège reçoit
+    /// en privé ses annonces possibles ; au premier pli, chacun déclare avant sa carte ; la
+    /// donne se marque avec les annonces retenues.
+    #[test]
+    fn classic_with_announcements_declares_on_the_first_trick() {
+        use colver_core::ruleset::{Options, Profile};
+        use crate::bots::Bot;
+        let profile = Profile::HouseClassicAnnouncements;
+        let mut declared = 0;
+        for seed in 60..72 {
+            let mut m = Match::start(Ruleset::for_evaluation(profile, Options::defaults(profile)).unwrap(), seed).0;
+            let mut bots: Vec<Bot> = Seat::ALL.into_iter().map(Bot::heuristic).collect();
+            while m.stage == Stage::InDeal {
+                let seat = m.current_player().unwrap();
+                let decision = bots[seat.index() as usize].decide(&m).unwrap();
+                let taking = matches!(m.phase(), Phase::TakeRound1 | Phase::TakeRound2);
+                let t = act(&mut m, seat, decision.action).unwrap();
+                if taking && m.phase() == Phase::Play {
+                    for s in Seat::ALL {
+                        assert!(t.events_for(s).iter().any(|e| matches!(e, Event::AnnouncementProposed { seat, .. } if *seat == s)));
+                    }
+                }
+                declared += usize::from(decision.action.is_declaration());
+            }
+        }
+        assert!(declared >= 32, "{declared}");
+    }
 }
 

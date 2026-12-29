@@ -579,7 +579,8 @@ fn cmd_paired(args: &[String]) {
     // TA/SA (`--all-no`, TRU-06) et annonces (`--announcements`, ANN-05) sur demande ; pas
     // de générale, que les bots ne savent pas encore annoncer.
     let all_no = has_flag(args, "--all-no");
-    let announcements = has_flag(args, "--announcements");
+    // La classique avec annonces est un profil à part, toujours avec annonces (CLA-04).
+    let announcements = has_flag(args, "--announcements") || profile == Profile::HouseClassicAnnouncements;
     let options = Options { announcements, all_trump_no_trump: all_no, generale: false, ..Options::defaults(profile) };
     let ruleset = Ruleset::for_evaluation(profile, options).unwrap_or_else(|e| {
         eprintln!("{e}");

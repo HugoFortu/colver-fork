@@ -14,8 +14,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 528 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | CLA-03 |
-| `cargo test -p colver-session` | 80 passés, 0 échec | CLA-02 |
+| `cargo test -p colver-core` | 530 passés, 0 échec, 53 ignorés. Les ignorés comprennent un doctest ; plus aucune fixture de tes règles. Corpus compris. | CLA-04 |
+| `cargo test -p colver-session` | 81 passés, 0 échec | CLA-04 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -52,6 +52,7 @@ Les autres historiques ont leur propre fichier :
 | CLA-01 | 519 | 54 |
 | CLA-02 | 523 | 53 |
 | CLA-03 | 528 | 53 |
+| CLA-04 | 530 | 53 |
 
 ## Choix par ticket
 
@@ -358,4 +359,11 @@ Les autres historiques ont leur propre fichier :
 - **Mesure** (`docs/measurements/index.jsonl`, 1 000 donnes appariées, graine 2026, `house_classic`) : 0 faute sur 2 000 tables. P0 devance le secours de +20,1 points par donne, IC 95 % [17,5 ; 22,8]. Contrats réussis : 93,0 % contre 78,4 %. **306 tables passées (15 %)** : l'heuristique de prise est prudente. Le seuil n'a pas été réglé, faute de mesure qui compare deux seuils (même heuristique des deux côtés de l'arène).
 - **Benchmark**, en alternance avec CLA-01 (deux passes chacun, ns par rollout) : 840–885 / 1310–1313 / 1375–1394 / 1211, contre 840–853 / 1306–1315 / 1380–1392 / 1220–1233. Pas de régression.
 - **Tests** : force et seuil sur des mains choisies, prise aux deux tours sur un paquet arrangé, 4 000 donnes au hasard (toujours légale, plus de 60 % prises), mondes après la prise (trois déterminisations, source uniforme, rejet par `retain_valid`), donnes classiques entières jouées par des bots de session (spec de secours et bot heuristique).
+
+### CLA-04 · Classique avec annonces
+- Le barème de CLA-02 lisait déjà les annonces (§7.3, ARB-08), et la phase de déclaration d'ANN-03 s'applique telle quelle au premier pli de la classique : rien à changer dans le moteur. Le ticket se réduit aux tests de bout en bout, à l'arène et aux bots.
+- **Non-transfert** (ARB-08, écart assumé à Belote.com) : 3 000 donnes classiques avec annonces, jouées jusqu'au bout. En chute, les annonces du preneur ne vont à personne (`T = B_T`), celles de la défense lui restent ; en réussite, toutes comptent.
+- **Capot de la défense** : donne arrangée où Est-Ouest ont les huit atouts et tous les maîtres, et où Nord prend au second tour une couleur qu'il n'a pas. Quel que soit le jeu (20 donnes au hasard), la défense fait les huit plis et marque 162 + 90, plus sa belote et ses annonces ; les annonces du preneur sont perdues.
+- **Session** : après la prise, chaque siège reçoit en privé ses annonces possibles ; au premier pli, les bots déclarent par la règle fixe (`default_declaration`), puis la donne se marque.
+- **Arène** : `arena paired --profile house_classic_announcements` (le profil a toujours les annonces) ; les deux bots de tes règles déclarent ce profil. Mesure (1 000 donnes appariées, graine 2026) : 0 faute sur 2 000 tables, P0 devance le secours de +21,4 points par donne, IC 95 % [18,6 ; 24,2] ; contrats réussis 92,3 % contre 77,7 % ; 306 tables passées, comme sans annonces (même heuristique de prise).
 
