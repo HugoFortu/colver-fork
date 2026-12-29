@@ -1124,6 +1124,7 @@ impl PlaygenSampler {
                 self.prefix_ceiling[player as usize] |= dc;
             }
             Phase::Done => {}
+            Phase::Taking => unreachable!("playgen ne connaît pas la belote classique"),
         }
     }
 
@@ -1757,6 +1758,7 @@ impl PlaygenSampler {
                             }
                             Phase::Bidding => action_active[k] = true,
                             Phase::Done => phases[k] = DEAD, // void deal
+                            Phase::Taking => unreachable!("playgen ne connaît pas la belote classique"),
                         }
                     }
                     PLAYING => {

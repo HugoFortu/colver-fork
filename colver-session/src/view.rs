@@ -160,6 +160,10 @@ pub struct PlayerView {
     /// Paroles de la donne en cours, dans l'ordre.
     pub bids: Vec<SeatAction>,
     pub contract: Option<ContractView>,
+    /// Belote classique (CLA-01) : la retourne, publique, sur la table pendant la prise
+    /// puis chez le preneur. Absente hors classique.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned_card: Option<Card>,
     /// Pli en cours pendant le jeu (éventuellement vide, avec son meneur).
     pub current_trick: Option<TrickView>,
     /// Dernier pli terminé de la donne en cours.
@@ -225,6 +229,11 @@ fn trick_cards(trick: &[u8; 4], leader: u8) -> Vec<PlayedCard> {
             })
         })
         .collect()
+}
+
+/// Retourne de la belote classique, publique ; `None` hors classique.
+pub(crate) fn turned_card(state: &GameState) -> Option<Card> {
+    Card::from_index(state.turned_card()?)
 }
 
 /// Pli en cours, pendant la phase de jeu.

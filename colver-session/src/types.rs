@@ -312,14 +312,18 @@ pub enum Contract {
     Capot { trump: Trump },
     /// Tous les plis par le preneur seul.
     Generale { trump: Trump },
+    /// Prise de la belote classique (CLA-01) : un atout couleur, sans valeur annoncée.
+    /// Contrat d'une donne seulement, jamais une enchère : `{"kind":"take","trump":"hearts"}`.
+    Take { trump: Trump },
 }
 
 impl Contract {
     pub fn trump(self) -> Trump {
         match self {
-            Contract::Points { trump, .. } | Contract::Capot { trump } | Contract::Generale { trump } => {
-                trump
-            }
+            Contract::Points { trump, .. }
+            | Contract::Capot { trump }
+            | Contract::Generale { trump }
+            | Contract::Take { trump } => trump,
         }
     }
 }
@@ -370,12 +374,26 @@ pub enum Action {
     /// Pas d'annonce, au premier pli, avant sa première carte : rien à annoncer, ou
     /// renonciation (les deux se disent de la même façon, ARB-15).
     NoAnnouncement,
+    /// Belote classique, premier tour : prendre la couleur de la retourne (CLA-01). Passer
+    /// s'écrit `pass`, aux deux tours.
+    Take,
+    /// Belote classique, second tour : choisir l'atout, autre que la couleur de la retourne.
+    ChooseTrump { trump: Suit },
 }
 
 impl Action {
-    /// Parole des enchères (passe, enchère, coinche, surcoinche).
+    /// Parole des enchères (passe, enchère, coinche, surcoinche) ou de la prise classique
+    /// (passe, prise, choix d'atout).
     pub fn is_bid(self) -> bool {
-        matches!(self, Action::Pass | Action::Bid { .. } | Action::Coinche | Action::Surcoinche)
+        matches!(
+            self,
+            Action::Pass | Action::Bid { .. } | Action::Coinche | Action::Surcoinche | Action::Take | Action::ChooseTrump { .. }
+        )
+    }
+
+    /// Parole de la prise classique (CLA-01), passe exceptée.
+    pub fn is_take(self) -> bool {
+        matches!(self, Action::Take | Action::ChooseTrump { .. })
     }
 
     /// Déclaration d'annonce (annonce ou « pas d'annonce »).

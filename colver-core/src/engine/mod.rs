@@ -10,3 +10,4 @@ pub mod cfn;
 pub mod match_end;
 pub mod ruleset;
 pub mod announce;
+pub mod classic;

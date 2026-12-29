@@ -64,6 +64,8 @@ fn action_examples_round_trip_and_cover_every_shape() {
     assert!(has(&|a| matches!(a, Action::Announce { announcement: Announcement::Run { .. } })));
     assert!(has(&|a| matches!(a, Action::Announce { announcement: Announcement::Square { .. } })));
     assert!(has(&|a| matches!(a, Action::NoAnnouncement)));
+    assert!(has(&|a| matches!(a, Action::Take)));
+    assert!(has(&|a| matches!(a, Action::ChooseTrump { .. })));
 }
 
 #[test]
@@ -131,7 +133,8 @@ fn event_examples_round_trip_and_cover_every_event() {
     let doc = load(EVENTS);
     let records: Vec<EventRecord> = list(&doc, "examples");
     let has = |pred: &dyn Fn(&EventRecord) -> bool| records.iter().any(pred);
-    assert!(has(&|r| matches!(r.event, Event::DealStarted { .. })));
+    assert!(has(&|r| matches!(r.event, Event::DealStarted { turned_card: None, .. })));
+    assert!(has(&|r| matches!(r.event, Event::DealStarted { turned_card: Some(_), .. })));
     assert!(has(&|r| matches!(r.event, Event::HandDealt { .. })));
     assert!(has(&|r| matches!(r.event, Event::PlayerActed { .. })));
     assert!(has(&|r| matches!(r.event, Event::ContractSet { .. })));

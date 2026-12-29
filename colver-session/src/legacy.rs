@@ -82,7 +82,7 @@ impl Action {
             Action::Coinche => Some(LegacyAction::Bid(BID_COINCHE)),
             Action::Surcoinche => Some(LegacyAction::Bid(BID_SURCOINCHE)),
             Action::PlayCard { card } => Some(LegacyAction::Card(card.index())),
-            Action::Announce { .. } | Action::NoAnnouncement => None,
+            Action::Announce { .. } | Action::NoAnnouncement | Action::Take | Action::ChooseTrump { .. } => None,
             Action::Bid { contract } => {
                 let suit_index = contract.trump().suit()?.index();
                 let value = match contract {
@@ -93,7 +93,7 @@ impl Action {
                         (value / 10) as u8
                     }
                     Contract::Capot { .. } => CAPOT_VALUE,
-                    Contract::Generale { .. } => return None,
+                    Contract::Generale { .. } | Contract::Take { .. } => return None,
                 };
                 Some(LegacyAction::Bid(encode_bid(value, suit_index)))
             }
@@ -109,6 +109,11 @@ pub(crate) fn contract_from_engine(contract: &colver_core::state::Contract) -> O
     use colver_core::state::{TRUMP_ALL, TRUMP_NONE};
     if contract.value == 0 {
         return None;
+    }
+    if contract.is_take() {
+        return Some(Contract::Take {
+            trump: crate::types::Suit::from_index(contract.trump)?.into(),
+        });
     }
     let mode = match contract.trump {
         s @ 0..=3 => BidMode::Suit(s),

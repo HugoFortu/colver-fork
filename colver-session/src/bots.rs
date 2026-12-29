@@ -97,9 +97,9 @@ impl Tracked {
 
     /// Rattrape les actions de la donne en cours que le joueur n'a pas encore observées.
     fn sync(&mut self, m: &Match, viewer: Seat) {
-        let mut start = GameState::new(m.state.dealer, m.deal_hands);
         // Les règles du match : sous tes règles, enchères et jeu diffèrent d'upstream_legacy.
-        start.ruleset = m.state.ruleset;
+        // En classique, la donne commence par la prise (retourne et talon).
+        let start = m.deal_start();
         if self.deal != m.deal_number || self.seen > m.deal_actions.len() {
             self.player.init_deal(&masked(&start, viewer, None));
             self.ctx = MatchContext::new(m.state.dealer);
@@ -144,6 +144,9 @@ pub(crate) fn masked(state: &GameState, viewer: Seat, forced: Option<(Seat, u8)>
 /// Indice moteur d'une action dans la position `state` : carte 0–31, déclaration
 /// d'annonce 32–36, ou enchère au schéma v2 (0–68).
 fn engine_index(state: &GameState, action: Action) -> u8 {
+    if state.phase == colver_core::state::Phase::Taking {
+        return crate::session::take_index(action).expect("prise du journal, déjà validée");
+    }
     match action {
         Action::PlayCard { card } => card.index(),
         a if a.is_declaration() => crate::session::declaration_index(state, a).expect("déclaration du journal, déjà validée"),
@@ -249,6 +252,10 @@ impl Bot {
         };
         if legal.len() == 1 {
             return Ok(done(legal[0], DecisionSource::Forced));
+        }
+        // Prise de la classique : pas encore de bot qui la décide (CLA-03), passe par règle.
+        if m.state.phase == colver_core::state::Phase::Taking {
+            return Ok(done(Action::Pass, DecisionSource::Rule));
         }
         if m.state.awaiting_declaration() {
             let index = colver_core::announce::default_declaration(&m.state);

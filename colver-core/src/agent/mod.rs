@@ -197,7 +197,9 @@ pub fn masked_view(state: &GameState, viewer: u8, forced: Option<(u8, crate::car
         need[s] = state.hands[s].count_ones() as usize;
         out.hands[s] = 0;
     }
-    if let Some((seat, card)) = forced {
+    // Cartes placées d'avance : la carte forcée, et la retourne de la classique, publique,
+    // chez le preneur tant qu'il ne l'a pas jouée (CLA-01).
+    for (seat, card) in [forced, crate::classic::public_card(state)].into_iter().flatten() {
         let s = seat as usize;
         let bit = card_to_bit(card);
         if s != v && pool & bit != 0 && need[s] > 0 {
@@ -214,6 +216,8 @@ pub fn masked_view(state: &GameState, viewer: u8, forced: Option<(u8, crate::car
     }
     // Annonces non résolues des autres sièges : leur nature seule (ANN-03).
     crate::announce::mask_declarations(&mut out, viewer);
+    // Ordre du talon de la classique : il dirait les cartes à venir (CLA-01).
+    crate::classic::mask_turn_up(&mut out);
     out
 }
 

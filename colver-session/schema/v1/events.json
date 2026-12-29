@@ -11,6 +11,15 @@
       }
     },
     {
+      "audience": "public",
+      "event": {
+        "type": "deal_started",
+        "deal_number": 2,
+        "dealer": "east",
+        "turned_card": "QH"
+      }
+    },
+    {
       "audience": {
         "seat": "north"
       },
@@ -120,6 +129,18 @@
           "kind": "capot",
           "trump": "diamonds",
           "bidder": "south",
+          "coinche": "none"
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "contract_set",
+        "contract": {
+          "kind": "take",
+          "trump": "hearts",
+          "bidder": "west",
           "coinche": "none"
         }
       }

@@ -106,7 +106,9 @@ impl ScoredContract {
     /// Si `contract.coinche` n'est pas 0, 1 ou 2 — le barème historique s'arrêtait
     /// déjà sur ce cas (`unreachable!`).
     pub fn from_legacy(contract: &Contract, declarer: u8) -> ScoredContract {
-        let kind = if contract.is_generale() {
+        let kind = if contract.is_take() {
+            ContractKind::Take
+        } else if contract.is_generale() {
             ContractKind::Generale
         } else if contract.is_capot() {
             ContractKind::Capot(contract.point_value())

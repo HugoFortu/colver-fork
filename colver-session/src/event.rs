@@ -13,9 +13,15 @@ use crate::view::{ByTeam, ContractView, DealResult, RevealedAnnouncement, TrickV
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    /// Nouvelle donne distribuée.
-    DealStarted { deal_number: u32, dealer: Seat },
-    /// Main reçue — **privé**, remis au seul siège concerné.
+    /// Nouvelle donne distribuée ; en belote classique, avec la retourne, publique (CLA-01).
+    DealStarted {
+        deal_number: u32,
+        dealer: Seat,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turned_card: Option<Card>,
+    },
+    /// Main reçue — **privé**, remis au seul siège concerné. En belote classique, une
+    /// seconde fois après la prise : la main complète de huit cartes.
     HandDealt { seat: Seat, cards: Vec<Card> },
     /// Parole ou carte jouée : public. Déclaration d'annonce : **privé**, remis à son seul
     /// auteur (les autres reçoivent `announcement_declared`).

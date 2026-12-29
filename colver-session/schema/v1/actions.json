@@ -82,6 +82,13 @@
     },
     {
       "type": "no_announcement"
+    },
+    {
+      "type": "take"
+    },
+    {
+      "type": "choose_trump",
+      "trump": "clubs"
     }
   ]
 }

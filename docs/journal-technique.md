@@ -14,8 +14,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 511 passés, 0 échec, 54 ignorés. Les ignorés comprennent un doctest et 1 groupe de fixtures de tes règles (CLA-02). Corpus compris. | CON-01 |
-| `cargo test -p colver-session` | 73 passés, 0 échec | ANN-03 |
+| `cargo test -p colver-core` | 519 passés, 0 échec, 54 ignorés. Les ignorés comprennent un doctest et 1 groupe de fixtures de tes règles (CLA-02). Corpus compris. | CLA-01 |
+| `cargo test -p colver-session` | 79 passés, 0 échec | CLA-01 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -49,6 +49,7 @@ Les autres historiques ont leur propre fichier :
 | ANN-04 | 503 | 55 |
 | ANN-05 | 505 | 55 |
 | CON-01 | 511 | 54 |
+| CLA-01 | 519 | 54 |
 
 ## Choix par ticket
 
@@ -319,4 +320,20 @@ Les autres historiques ont leur propre fichier :
 - Le profil reste fermé : `Profile::implemented` ne change pas, `Ruleset::new` refuse toujours `house_contree`.
 - Recherche : les feuilles d'IS-DD passent par le barème du profil. Approximation connue : `from_ns_card_points` ne voit qu'un capot d'équipe (pas les plis par joueur), donc une générale non annoncée y vaut 252 au lieu de 502. Sans effet sur le score réel.
 - Tests : fixtures S14, S22–S25 actives ; formules et refus en test unitaire ; propriété (aucun score négatif, `made` ⇔ T > B_T) sur plus de 20 000 combinaisons ; 3 000 donnes jouées et marquées, et un joueur IS-DD sur 20 donnes (`house_search`).
+
+### CLA-01 · Donne partielle et prise en deux tours
+- Nouveau module `engine/classic.rs`. Le moteur n'a qu'une phase de plus, `Phase::Taking` (valeur 3), entre la donne et le jeu ; enchères et jeu ne changent pas.
+- **Actions de prise**, espace distinct des enchères v2 (règle des schémas : aucun indice existant ne bouge) : 0 passe, 1 prendre la retourne, 2 + couleur choisir l'atout au second tour (autre que celle de la retourne). `legal_actions`, `step` et `step_v2` les acceptent pendant la prise ; une action refusée ne change rien (`IllegalAction::Take`).
+- **Contrat** : `Contract::value = classic::TAKE_VALUE = 1`, lu `ContractKind::Take` par le barème ; 0 reste la donne annulée (huit passes).
+- **Retourne et talon dans `GameState`** : le talon n'est pas stocké carte par carte. C'est ce qui n'est dans aucune main, hors retourne. Seul son ordre est gardé, par son rang de permutation (code de Lehmer, 11! < 2²⁶), dans un nouveau champ `turn_up: u32` : bits 0–25 le rang, 26–30 la retourne, 31 « retourne présente ». `GameState` passe de 92 à **96 octets, le maximum** : tout champ futur devra tenir dans des octets existants ou être justifié par une mesure.
+- **Donne** : `deal_turn_up(dealer, paquet, règles)` (cartes 5s à 5s + 4 au siège s, 21e en retourne, onze dernières en talon ; même paquet, même donne). Complément après la prise : la retourne et deux cartes au preneur, trois aux autres, dans l'ordre du talon en partant du joueur après le donneur. Le rang est alors effacé de l'état : il dirait qui a reçu quoi.
+- **Information cachée** : `masked_view` efface le rang du talon et garde la retourne, publique, dans la main du preneur tant qu'il ne l'a pas jouée. Test : la vue d'un siège pendant la prise ne dépend ni de l'ordre du talon ni du partage des cartes qu'il ne voit pas.
+- **Session** : actions `take` et `choose_trump` (la passe reste `pass`), phases `take_round_1` et `take_round_2` déjà prévues par le schéma v1, contrat `{"kind":"take"}` (jamais une enchère), `turned_card` dans `deal_started` et dans la vue, `hand_dealt` privé une seconde fois après la prise (main de huit cartes). Le snapshot de confiance garde la retourne et le talon ordonné ; `Match::restore_with` restaure sous des règles déjà validées, pour les tests des profils encore fermés (`restore` les refuse toujours). Ajouts compatibles avec le schéma v1 : champs absents hors classique.
+- **Pas encore** :
+  - le barème classique (CLA-02) : une donne classique jouée jusqu'au bout ne se marque pas encore, `deal_breakdown` rend `NotImplemented` (la session paniquerait ; profil fermé) ;
+  - les bots (CLA-03) : ceux de la session passent par règle pendant la prise ; l'arène et la boucle de match ne donnent pas encore à la retourne ; la déterminisation ne place pas encore la retourne chez le preneur ; les croyances ne déduisent rien de la prise ;
+  - le CFN (X-01) : la prise s'y écrit comme des enchères sans offre ;
+  - playgen ne connaît pas la classique (`unreachable!`, déjà refusé sous tes règles).
+- **Benchmark**, en alternance avec `master` (deux passes chacun, ns par rollout) : 841–859 / 1294–1295 / 1345–1346 / 1159–1166, contre 866–869 / 1299–1334 / 1359–1363 / 1186–1191. Pas de régression malgré les 4 octets de plus.
+- **Tests** : T01 (donne partielle puis complément, pour chaque preneur et aux deux tours), T10 (deux tours, huit passes, masques et refus), rang du talon aller-retour, visibilité avant et après la prise, 3 000 donnes classiques jouées au hasard avec et sans annonces (32 cartes, huit plis, 162 points) ; côté session, prise, annulation, refus, vues sans carte du talon, événements privés, snapshot pendant la prise et le jeu.
 

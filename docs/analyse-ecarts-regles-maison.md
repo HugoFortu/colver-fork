@@ -180,7 +180,9 @@ rapporte aucune prime (S10, S11 : base 162), alors qu'un capot réalisé par la 
   prise (actions `Take`, `Pass`, `ChooseTrump`), une donne complémentaire, et une nouvelle valeur de
   `Phase` (aujourd'hui `Bidding | Playing | Done`). L'état doit garder les 12 cartes restantes et la
   retourne (5 octets, à faire tenir dans le budget). La retourne est une **information publique** :
-  la déterminisation doit la placer chez le preneur.
+  la déterminisation doit la placer chez le preneur. **Donne et prise faites (CLA-01)** :
+  `Phase::Taking`, actions de prise, retourne et ordre du talon dans `GameState::turn_up`
+  (96 octets) ; restent le barème (CLA-02) et les bots (CLA-03).
 
 ### 2.8 Fin de match
 

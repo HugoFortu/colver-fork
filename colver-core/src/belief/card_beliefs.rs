@@ -108,7 +108,8 @@ impl CardBeliefs {
         match state_before.phase {
             Phase::Bidding => self.infer_bid(player, action, state_before),
             Phase::Playing => self.infer_play(state_before, player, action),
-            Phase::Done => {}
+            // Prise de la classique : aucune déduction pour l'instant (CLA-03).
+            Phase::Taking | Phase::Done => {}
         }
     }
 
