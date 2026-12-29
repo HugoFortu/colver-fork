@@ -178,10 +178,11 @@ Les annonces (suites, carrés) ne sont pas des enchères.
 `GameState::legal_actions` et `GameState::step` restent au schéma v1 : ils ne proposent ni la
 générale ni les enchères TA/SA.
 
-Les bots du moteur ne savent pas encore enchérir face à une enchère TA/SA (TRU-06) : tant qu'elle
-est la plus haute, `Bot::decide` passe, avec la source `first_legal` et la raison `no_primary`. Le
-jeu d'un contrat TA/SA, lui, est décidé par le joueur principal du bot depuis TRU-07 (solveur,
-IS-DD, joueurs heuristiques et croyances suivent la règle du mode), source `primary`.
+Les bots du moteur décident et observent les enchères au schéma v2 depuis TRU-06 : ils annoncent
+TA et SA, répondent aux enchères TA/SA et jouent ces contrats avec leur joueur principal, source
+`primary`. Ils n'annoncent pas la générale. Dans un match dont les enchères dépassent le schéma v1
+(TA, SA ou générale), une spec à modèle ou à mondes playgen, entraînés sous `upstream_legacy`,
+n'est pas consultée : le secours heuristique joue, source `fallback`, raison `no_primary`.
 
 **Coût** (`cargo run -p colver-core --bin bench --release`, Apple Silicon, 28 décembre 2026,
 100 000 positions d'enchères aléatoires × 20) : 3,7 ns par appel pour `legal_bids`, 3,8 ns pour

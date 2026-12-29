@@ -526,6 +526,7 @@ fn print_usage() {
     eprintln!("  --no-save       Don't persist results to CSV (h2h only)");
     eprintln!("  --deals N       Number of deals to trace (default 50; paired: 1000)");
     eprintln!("  --profile P     paired: rules profile (default upstream_legacy; house_* = colour only)");
+    eprintln!("  --all-no        paired: house_* with all-trump and no-trump contracts");
 }
 
 fn main() {
@@ -558,13 +559,13 @@ fn main() {
 }
 
 /// `paired` : donnes appariées sous un profil (AGT-01). Les profils `house_*` sont joués
-/// sans annonces, TA/SA ni générale, que le moteur ne sait pas encore jouer.
+/// sans annonces ni générale ; TA/SA avec `--all-no` (TRU-06).
 fn cmd_paired(args: &[String]) {
     use colver_core::arena::{run_paired, PairedConfig};
     use colver_core::ruleset::{Options, Profile, Ruleset};
     let names: Vec<&String> = args.iter().take_while(|a| !a.starts_with("--")).collect();
     if names.len() != 2 {
-        eprintln!("Usage: arena paired <bot_a> <bot_b> [--profile P] [--deals N] [--threads N] [--seed N] [--no-save]");
+        eprintln!("Usage: arena paired <bot_a> <bot_b> [--profile P] [--all-no] [--deals N] [--threads N] [--seed N] [--no-save]");
         std::process::exit(1);
     }
     let bots = load_all_bots();
@@ -574,7 +575,10 @@ fn cmd_paired(args: &[String]) {
         eprintln!("Unknown profile '{profile_name}'");
         std::process::exit(1);
     });
-    let options = Options { announcements: false, all_trump_no_trump: false, generale: false, ..Options::defaults(profile) };
+    // TA/SA sur demande (`--all-no`, TRU-06) ; ni annonces ni générale, que les bots ne
+    // savent pas encore annoncer.
+    let all_no = has_flag(args, "--all-no");
+    let options = Options { announcements: false, all_trump_no_trump: all_no, generale: false, ..Options::defaults(profile) };
     let ruleset = Ruleset::for_evaluation(profile, options).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);

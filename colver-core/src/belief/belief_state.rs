@@ -244,6 +244,10 @@ impl BeliefState {
             return;
         }
 
+        if action as usize >= crate::bidding::NUM_BID_ACTIONS {
+            // TRU-06 : TA, SA ou générale (schéma v2) : pas d'inférence écrite pour elles.
+            return;
+        }
         if action == BID_PASS {
             self.record_pass(player, state);
         } else if action == BID_COINCHE {

@@ -26,3 +26,13 @@ dans la branche du ticket suivant.
   session 68 réussis.
 - Écart avec le texte du ticket : `game_replay` ne suit pas le plafond TA (voir
   `docs/journal-technique.md`, section TRU-07).
+- PR #29 : CI verte (« Rust — check & tests » ~25 min, « La roue se construit » 53 s), fusionnée
+  le 29/12/2026 (8ede909).
+
+### TRU-06 · Heuristique d'enchères TA/SA
+- Branche `feat/trump-modes-bid-heuristics`, partie de TRU-07 puis rebasée sur master après la
+  fusion de #29, sans conflit.
+- Imprévu de périmètre : les bots, la boucle de l'arène et la session ne parlaient qu'au schéma
+  d'enchères v1 (43 actions). Annoncer TA/SA demande de faire passer des indices v2 du joueur
+  jusqu'à la boucle de match. Le travail est fait dans ce ticket, sans en créer un nouveau.
+

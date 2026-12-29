@@ -3,6 +3,7 @@ mod eval_helpers;
 mod smart;
 mod parametric;
 mod improved;
+pub mod all_or_no_trump;
 
 // Re-export shared helpers
 pub use eval_helpers::{
@@ -34,8 +35,16 @@ pub enum BidFunction {
 }
 
 impl BidFunction {
-    /// Dispatch to the appropriate bid function.
+    /// L'enchère de cette stratégie, au **schéma v2** (`bid_schema`) : TA et SA compris quand
+    /// le profil les permet (TRU-06, [`all_or_no_trump::with_all_or_no_trump`]). Sous un profil
+    /// sans TA/SA, c'est exactement [`BidFunction::colour_bid`], au schéma v1.
     pub fn bid(self, state: &GameState) -> u8 {
+        all_or_no_trump::with_all_or_no_trump(state, |s| self.colour_bid(s))
+    }
+
+    /// L'enchérisseur historique, atout couleur seulement (schéma v1). Ne doit pas voir une
+    /// position dont la plus haute enchère est TA ou SA.
+    pub fn colour_bid(self, state: &GameState) -> u8 {
         match self {
             BidFunction::Heuristic => heuristic_bid(state),
             BidFunction::Smart => smart_bid(state),

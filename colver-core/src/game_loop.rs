@@ -44,7 +44,7 @@ pub fn play_deal(
             p.observe(&before, seat, action);
         }
         ctx.track(&before, action);
-        state.step(action);
+        crate::bid_schema::step_v2(state, action).map_err(|e| AgentError::Unsupported(e.to_string()))?;
     }
 
     let score = state.deal_score();
@@ -75,7 +75,7 @@ pub fn play_deal_traced(
             p.observe(&before, seat, action);
         }
         ctx.track(&before, action);
-        state.step(action);
+        crate::bid_schema::step_v2(state, action).map_err(|e| AgentError::Unsupported(e.to_string()))?;
     }
 
     let score = state.deal_score();

@@ -158,8 +158,12 @@ impl CardBeliefs {
             return; // We know our own hand
         }
         // TRU-07 : coinche et surcoinche lisent l'enchère sur la table comme une couleur ;
-        // sur une enchère TA ou SA, elles n'apprennent rien ici.
+        // sur une enchère TA ou SA, elles n'apprennent rien ici. TRU-06 : une enchère du
+        // schéma v2 hors v1 (TA, SA, générale) non plus, faute d'inférence écrite pour elle.
         if matches!(action, BID_COINCHE | BID_SURCOINCHE) && _state.last_bid_suit >= crate::state::TRUMP_ALL {
+            return;
+        }
+        if action as usize >= crate::bidding::NUM_BID_ACTIONS {
             return;
         }
 

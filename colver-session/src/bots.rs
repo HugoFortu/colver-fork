@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 
 use colver_core::agent::spec::WorldSourceKind;
 use colver_core::agent::{AgentError, AgentSpec, MatchContext, Player};
-use colver_core::state::{GameState, Phase as CorePhase, TRUMP_ALL};
+use colver_core::bid_schema::BidMask;
+use colver_core::state::GameState;
 
 use crate::error::{ErrorCode, SessionError};
 use crate::legacy::LegacyAction;
@@ -103,13 +104,10 @@ impl Tracked {
         }
         let mut real = start;
         for (k, record) in m.deal_actions.iter().enumerate() {
-            // Les joueurs observent au schéma v1 : une générale ou une enchère TA/SA (sans
-            // indice v1) n'est pas observée, mais l'état avance quand même, et le contrat
-            // se lit dans l'état. Rien n'est observé des enchères qui suivent une enchère
-            // TA/SA, que les enchérisseurs ne savent pas lire (voir `all_or_no_trump`) ;
-            // le jeu d'un contrat TA/SA est observé (TRU-07).
-            let observed = k >= self.seen && !all_or_no_trump(&real);
-            if let (true, Some(index)) = (observed, engine_index(record.action)) {
+            // Les joueurs observent les enchères au schéma v2 (TRU-06) : TA, SA et générale
+            // compris, comme ils décident.
+            if k >= self.seen {
+                let index = engine_index(record.action);
                 let forced = match record.action {
                     Action::PlayCard { card } => Some((record.seat, card.index())),
                     _ => None,
@@ -118,13 +116,7 @@ impl Tracked {
                 self.player.observe(&before, record.seat.index(), index);
                 self.ctx.track(&before, index);
             }
-            match record.action {
-                Action::PlayCard { card } => real.step(card.index()),
-                bid => {
-                    let index = bid.to_bid_index_v2().expect("enchère du journal");
-                    colver_core::bid_schema::apply_bid(&mut real, index).expect("enchère du journal, déjà validée");
-                }
-            }
+            colver_core::bid_schema::step_v2(&mut real, engine_index(record.action)).expect("action du journal, déjà validée");
         }
         self.seen = m.deal_actions.len();
         self.ctx.scores = m.scores;
@@ -138,24 +130,17 @@ impl Tracked {
     }
 }
 
-/// Position que les enchérisseurs du moteur ne savent pas encore lire : enchère la plus
-/// haute à tout-atout ou sans-atout, qu'ils lisent (`last_bid_suit`) comme une couleur.
-/// D'ici TRU-06, le bot y passe sans consulter ses joueurs. Le jeu d'un contrat TA/SA,
-/// lui, est confié au joueur principal depuis TRU-07 : solveur, IS-DD, heuristiques,
-/// rollouts et croyances y suivent la règle du mode.
-fn all_or_no_trump(state: &GameState) -> bool {
-    state.phase == CorePhase::Bidding && state.last_bid_value > 0 && state.last_bid_suit >= TRUMP_ALL
-}
-
 /// La position telle qu'un siège a le droit de la connaître : voir
 /// [`colver_core::agent::masked_view`], dont c'est l'adaptation aux types de la session.
 pub(crate) fn masked(state: &GameState, viewer: Seat, forced: Option<(Seat, u8)>) -> GameState {
     colver_core::agent::masked_view(state, viewer.index(), forced.map(|(s, c)| (s.index(), c)))
 }
 
-fn engine_index(action: Action) -> Option<u8> {
-    match action.to_legacy()? {
-        LegacyAction::Bid(i) | LegacyAction::Card(i) => Some(i),
+/// Indice moteur d'une action : carte 0–31, ou enchère au schéma v2 (0–68).
+fn engine_index(action: Action) -> u8 {
+    match action {
+        Action::PlayCard { card } => card.index(),
+        bid => bid.to_bid_index_v2().expect("toute enchère a un indice v2"),
     }
 }
 
@@ -258,11 +243,6 @@ impl Bot {
         if legal.len() == 1 {
             return Ok(done(legal[0], DecisionSource::Forced));
         }
-        if all_or_no_trump(&m.state) {
-            // Passe (premier indice légal).
-            let why = "no engine bidder handles an all-trump or no-trump bid yet".to_string();
-            return Ok(done(legal[0], DecisionSource::FirstLegal(FallbackReason::NoPrimary(why))));
-        }
         let reason = match self.unfit_for(&m.state) {
             Some(why) => FallbackReason::NoPrimary(why),
             None => {
@@ -280,15 +260,19 @@ impl Bot {
         }
     }
 
-    /// Raison de ne pas consulter le joueur principal dans cette position : un contrat TA ou
-    /// SA, que sa spec ne sait pas jouer (modèle ou mondes playgen entraînés sous
-    /// `upstream_legacy`, voir [`AgentSpec::check_all_or_no_trump`]). Le secours heuristique
-    /// joue à sa place. Un joueur fourni par l'hôte (`with_player`) est toujours consulté.
+    /// Raison de ne pas consulter le joueur principal dans cette donne : ses règles vont
+    /// au-delà du schéma d'enchères v1 (TA, SA ou générale), que sa spec ne sait pas lire
+    /// (modèle ou mondes playgen entraînés sous `upstream_legacy`, voir
+    /// [`AgentSpec::check_all_or_no_trump`]). Le secours heuristique joue à sa place, de
+    /// l'enchère à la dernière carte. Un joueur fourni par l'hôte (`with_player`) est
+    /// toujours consulté.
     fn unfit_for(&self, state: &GameState) -> Option<String> {
-        if state.phase != CorePhase::Playing || state.contract.trump < TRUMP_ALL {
+        let rules = state.ruleset.rules()?;
+        if BidMask::for_rules(rules).to_v1().is_some() {
             return None;
         }
-        self.spec.as_ref()?.check_all_or_no_trump().err().map(|e| e.to_string())
+        let e = self.spec.as_ref()?.check_all_or_no_trump().err()?;
+        Some(format!("this match's bids go beyond schema v1 (all-trump, no-trump or générale): {e}"))
     }
 
     /// Le joueur principal décide dans un fil séparé, sous échéance.
@@ -345,13 +329,14 @@ impl Bot {
 }
 
 /// Action lisible d'un indice du moteur, dans la phase courante.
+/// L'action de la session pour l'indice rendu par un joueur du moteur : enchère au schéma
+/// v2 (TRU-06), carte 0–31.
 fn from_engine(m: &Match, index: u8) -> Option<Action> {
-    let legacy = match m.phase() {
-        crate::types::Phase::Bidding => LegacyAction::Bid(index),
-        crate::types::Phase::Play => LegacyAction::Card(index),
-        _ => return None,
-    };
-    Action::from_legacy(legacy)
+    match m.phase() {
+        crate::types::Phase::Bidding => Action::from_bid_index_v2(index),
+        crate::types::Phase::Play => Action::from_legacy(LegacyAction::Card(index)),
+        _ => None,
+    }
 }
 
 /// Le cœur ne doit jamais dépendre du réseau pour jouer.
@@ -408,10 +393,9 @@ mod tests {
         }
     }
 
-    /// TRU-04, puis TRU-07 : face à une enchère TA ou SA, le bot ne consulte pas encore ses
-    /// enchérisseurs, qui lisent l'enchère comme une couleur (TRU-06) : il passe. Pendant le
-    /// contrat TA ou SA, son joueur principal décide, quelle que soit sa méthode de jeu
-    /// acceptée sous tes règles, et la donne va à son terme.
+    /// TRU-07, puis TRU-06 : face à une enchère TA ou SA comme pendant le contrat, le joueur
+    /// principal du bot décide, quelle que soit sa méthode acceptée sous tes règles, et la
+    /// donne va à son terme.
     #[test]
     fn bots_play_all_trump_and_no_trump_deals_with_their_primary_player() {
         use crate::types::{Contract, Trump};
@@ -436,41 +420,36 @@ mod tests {
                     let decision = bots[current.index() as usize].decide(&m).unwrap();
                     let legal = m.legal_actions(current);
                     assert!(legal.contains(&decision.action));
-                    if m.phase() == crate::types::Phase::Bidding {
-                        assert_eq!(decision.action, Action::Pass, "{trump:?}");
-                        if legal.len() > 1 {
-                            assert!(matches!(decision.source, DecisionSource::FirstLegal(FallbackReason::NoPrimary(_))), "{:?}", decision.source);
-                        }
-                    } else if legal.len() > 1 {
+                    if legal.len() > 1 {
                         assert_eq!(decision.source, DecisionSource::Primary, "{spec} {trump:?}");
-                        chosen += 1;
-                        not_first += usize::from(decision.action != legal[0]);
+                        if m.phase() != crate::types::Phase::Bidding {
+                            chosen += 1;
+                            not_first += usize::from(decision.action != legal[0]);
+                        }
                     }
                     m.apply_action(current, decision.action, m.revision()).unwrap();
                 }
-                assert_eq!(m.state.contract.trump, trump_index(trump));
+                assert!(m.state.contract.value > 0, "{spec} {trump:?}");
                 assert!(chosen > 0 && not_first > 0, "{spec} {trump:?} : {chosen} {not_first}");
             }
         }
     }
 
-    /// TRU-07 : une spec à modèle (entraîné sous `upstream_legacy`) n'est pas consultée pour
-    /// jouer un contrat TA ou SA : le secours heuristique joue, raison `no_primary`. Elle
-    /// reste consultée à l'atout couleur. Le joueur principal est ici heuristique, la spec
-    /// seule (analysée, jamais chargée) porte le modèle.
+    /// TRU-07, TRU-06 : une spec à modèle (entraîné sous `upstream_legacy`) n'est pas consultée
+    /// dans un match dont les enchères dépassent le schéma v1 (TA, SA, générale) : le secours
+    /// heuristique joue toute la donne, raison `no_primary`. Sous un profil couleur seule, elle
+    /// reste consultée. Le joueur principal est ici heuristique, la spec seule (analysée, jamais
+    /// chargée) porte le modèle.
     #[test]
-    fn a_spec_with_a_model_does_not_play_all_trump_or_no_trump() {
-        use crate::types::{Contract, Trump};
+    fn a_spec_with_a_model_sits_out_matches_beyond_schema_v1() {
+        use colver_core::ruleset::{Options, Profile, Ruleset};
         let with_model = AgentSpec::from_toml_str("[play]\nmethod = \"dmc\"\nmodel = \"m.bin\"\n").unwrap();
-        for trump in [Trump::AllTrump, Trump::NoTrump, Trump::Hearts] {
-            let mut m = crate::session::tests::house_coinche(17);
-            let seat = m.current_player().unwrap();
-            let bid = Action::Bid { contract: Contract::Points { value: 100, trump } };
-            m.apply_action(seat, bid, m.revision()).unwrap();
-            while m.phase() == crate::types::Phase::Bidding {
-                let current = m.current_player().unwrap();
-                m.apply_action(current, Action::Pass, m.revision()).unwrap();
-            }
+        let colour_only = Options { all_trump_no_trump: false, generale: false, ..Options::defaults(Profile::HouseCoinche) };
+        let matches = [
+            (crate::session::tests::house_coinche(17), false),
+            (Match::start(Ruleset::for_evaluation(Profile::HouseCoinche, colour_only).unwrap(), 17).0, true),
+        ];
+        for (mut m, consulted) in matches {
             let mut bots: Vec<Bot> = Seat::ALL
                 .into_iter()
                 .map(|s| {
@@ -486,19 +465,45 @@ mod tests {
                 let decision = bots[current.index() as usize].decide(&m).unwrap();
                 if m.legal_actions(current).len() > 1 {
                     asked += 1;
-                    if trump == Trump::Hearts {
+                    if consulted {
                         assert_eq!(decision.source, DecisionSource::Primary);
                     } else {
                         let DecisionSource::Fallback(FallbackReason::NoPrimary(why)) = &decision.source else {
-                            panic!("{trump:?} : {:?}", decision.source);
+                            panic!("{:?}", decision.source);
                         };
-                        assert!(why.contains("all-trump or no-trump"), "{why}");
+                        assert!(why.contains("beyond schema v1"), "{why}");
                     }
                 }
                 m.apply_action(current, decision.action, m.revision()).unwrap();
             }
             assert!(asked > 0);
         }
+    }
+
+    /// TRU-06 : sous `house_coinche` (TA/SA permis), les bots du moteur annoncent eux-mêmes
+    /// TA et SA, de leur joueur principal, et les donnes vont à leur terme.
+    #[test]
+    fn engine_bots_announce_all_trump_and_no_trump() {
+        let mut modes = [0usize; 3]; // couleur, TA, SA
+        for seed in 0..60u64 {
+            let mut m = crate::session::tests::house_coinche(1_000 + seed);
+            let mut bots: Vec<Bot> =
+                Seat::ALL.into_iter().map(|s| Bot::from_toml(s, FALLBACK_SPEC, Duration::from_secs(5))).collect();
+            while m.phase() != crate::types::Phase::DealOver {
+                let current = m.current_player().unwrap();
+                let decision = bots[current.index() as usize].decide(&m).unwrap();
+                assert!(matches!(decision.source, DecisionSource::Primary | DecisionSource::Forced), "{:?}", decision.source);
+                m.apply_action(current, decision.action, m.revision()).unwrap();
+            }
+            if m.state.contract.value > 0 {
+                modes[match m.state.contract.trump {
+                    t if t == colver_core::state::TRUMP_ALL => 1,
+                    t if t == colver_core::state::TRUMP_NONE => 2,
+                    _ => 0,
+                }] += 1;
+            }
+        }
+        assert!(modes.iter().all(|&n| n > 0), "{modes:?}");
     }
 
     fn trump_index(trump: crate::types::Trump) -> u8 {

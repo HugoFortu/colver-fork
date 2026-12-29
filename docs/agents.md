@@ -162,12 +162,26 @@ partner's trick from the declarer's. A bot that announces the générale needs a
 that decides in v2 and an evaluation threshold (for instance the share of sampled
 worlds where `generale::declarer_takes_all` holds); neither exists yet.
 
-**All-trump and no-trump (TRU-04, TRU-05, TRU-07).** Humans can bid TA and SA through
-the session (v2 schema) when the profile allows them; no bot can yet. Engine bidders
-read `last_bid_suit` as a suit (0–3), so while the highest bid is TA/SA,
-`colver_session::Bot::decide` does not consult its players: it passes
-(`FirstLegal(NoPrimary)`), and the players observe nothing of those bids. TRU-06
-covers TA/SA bidding.
+**All-trump and no-trump (TRU-04 to TRU-07).** Bids travel in the **v2 schema**
+(`bid_schema`, 69 actions, the first 43 identical to v1): `BidFunction::bid` answers in v2,
+players observe v2 indices, and `game_loop`, `arena::play_deal_hidden` and the session
+apply them with `bid_schema::step_v2` (checked against `legal_bid_mask`). Under a profile
+without TA/SA or générale, the v2 mask is the v1 mask and nothing changes.
+
+The hand-written bidders (`heuristic`, `smart`, `improved*`, `maxi`, `bid_a_dd`) only know
+colour trumps. `bid_eval::all_or_no_trump::with_all_or_no_trump` sits in front of them
+(TRU-06):
+- under a profile without TA/SA, it returns the colour bidder's answer unchanged;
+- when the highest bid is TA/SA, the colour bidder is not consulted
+  (`answer_all_or_no_trump`): support the partner with a jack (TA) or an ace (SA), coinche
+  an opponent with two of them, otherwise overbid in a better mode, otherwise pass;
+- otherwise it bids TA or SA when `evaluate_all_trump` / `evaluate_no_trump` is worth at
+  least the colour bid.
+
+The TA/SA thresholds come from `bin/all_no_calibrate.rs`: each threshold makes contracts
+at least as often as the colour threshold for the same amount, measured double-dummy.
+No bot announces the générale. Specs with a model or playgen worlds are not consulted by
+the session in a match whose bids go beyond v1.
 
 Card play of a TA/SA contract goes to the primary player. The DD solver and IS-DD are
 exact there (TRU-05, checked against brute force). The heuristic players
