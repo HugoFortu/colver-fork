@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 491 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | TRU-06 |
+| `cargo test -p colver-core` | 494 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | ANN-01 |
 | `cargo test -p colver-session` | 69 passés, 0 échec | TRU-06 |
 
 ## Évolution de la baseline de `colver-core`
@@ -43,6 +43,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-05 | 476 | 56 |
 | TRU-07 | 485 | 56 |
 | TRU-06 | 491 | 56 |
+| ANN-01 | 494 | 56 |
 
 ## Choix par ticket
 
@@ -232,4 +233,11 @@ Les autres historiques ont leur propre fichier :
 - Session : plus de garde-fou d'enchères. Une spec à modèle ou à mondes playgen n'est pas consultée dans un match dont les enchères dépassent le v1 (TA, SA ou générale), de la première enchère à la dernière carte, puisqu'elle observerait des indices v2. Avant TRU-06, une générale n'était pas observée ; elle l'est maintenant.
 - Arène : `arena paired … --all-no` joue `house_*` avec TA/SA. `BotStats::by_mode` et le résumé donnent les contrats et leur réussite par mode. Mesure (1 000 donnes appariées, graine 2026, P0 IS-DD contre secours heuristique, mêmes enchérisseurs) : sur 1 000 contrats, 846 à la couleur, 69 en TA (7 %), 85 en SA (8,5 %). P0 réussit 70,7 % en couleur, 73,9 % en TA, 64,7 % en SA ; le secours 50,0 / 43,5 / 37,6 %. Aucune faute. Consignée dans `docs/measurements/index.jsonl`.
 - Benchmark non relancé : ni `GameState`, ni `play`, ni la recherche n'ont changé, et les rollouts appellent toujours `heuristic_bid` (v1) directement.
+
+### ANN-01 · Détection des combinaisons
+- `engine/announce.rs`, fonctions pures. `combinations(hand)` rend les suites maximales de chaque couleur dans l'ordre naturel (7 8 9 10 V D R A : le 10 est entre le 9 et le valet, contrairement à l'ordre de force), puis les carrés de 9 à A. Les carrés de 7 et de 8 sont interdits, donc jamais détectés. Chevauchements permis : une carte peut servir à un carré et à une suite.
+- Une suite se lit sur toute sa longueur (sept cartes consécutives = une suite de 7, qui vaut cent). Lecture retenue de « détecter toutes les combinaisons » (§5) : une sous-suite ne bat jamais la suite qui la contient, et chaque joueur n'annonce que sa meilleure combinaison (ARB-03). Le résultat ne change donc pas, et aucune règle n'est ajoutée au §9.
+- `Combination::points(trump)` porte le barème : tierce 20, cinquante 50, cent (5 à 8) 100. Carrés selon ARB-02 : V 200, 9 150, A/10/R/D 100 à l'atout couleur et en TA ; A 200, 10 150, R/D/V/9 100 en SA. `Combination::cards()` rend les cartes, pour la déterminisation d'ANN-05.
+- Pas d'allocation : `Combinations` tient dans un tableau de quatre (au plus deux suites et deux carrés dans huit cartes), pour servir plus tard dans la recherche.
+- Tests : cas du règlement ; carré et suite qui partagent une carte ; 200 000 mains comparées à une référence naïve (toutes les suites de 3 à 8 non prolongeables), dont la moitié tirée dans deux couleurs seulement pour multiplier les suites longues.
 
