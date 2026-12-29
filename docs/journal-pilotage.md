@@ -166,6 +166,8 @@ dans la branche du ticket suivant.
   vérifications de la CI sans erreur. Benchmark sans régression.
 - Rebasée sur `master` après la fusion de #38, sans conflit. Le code mesuré (3a76e8c) est
   identique, à l'arbre près, au commit rebasé 9e15daf : la mesure porte désormais ce sha.
+- PR #39 : CI verte au premier passage (« Rust — check & tests » 9 min 0 s, « La roue se
+  construit » 1 min 6 s), fusionnée le 29/12/2026 (026ee0d).
 
 ### CLA-04 · Classique avec annonces
 - Branche `feat/classic-announcements`, partie de CLA-03 (PR #39) avant sa fusion.
