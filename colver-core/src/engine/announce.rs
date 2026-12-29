@@ -377,6 +377,74 @@ pub fn mask_declarations(state: &mut GameState, viewer: u8) {
     }
 }
 
+/// Ce que les annonces révélées apprennent à tous (ANN-05) : après la résolution, les cartes
+/// encore en main d'une annonce retenue sont chez son auteur (`held`), et chez personne
+/// d'autre (`banned`). S'ajoute aux faits de la belote (`play::belote_facts`), que suivent
+/// déterminisations, filtre des mondes et croyances.
+pub fn revealed_facts(state: &GameState, held: &mut [CardSet; 4], banned: &mut [CardSet; 4]) {
+    if !state.announcements_resolved() {
+        return;
+    }
+    for seat in 0..4 {
+        if let Declaration::Known(c) = state.declaration(seat as u8) {
+            let rest = c.cards() & !state.played_cards;
+            held[seat] |= rest;
+            for other in (0..4).filter(|&o| o != seat) {
+                banned[other] |= rest;
+            }
+        }
+    }
+}
+
+/// Annonces que la donne retiendra, par camp, vues depuis l'état d'un monde : la recherche
+/// les ajoute au score de chaque monde (ANN-05).
+///
+/// Après la résolution, ce sont les annonces retenues, publiques. Pendant le premier pli,
+/// c'est l'attribution des déclarations de ce monde. Celles déjà faites comptent ; d'une
+/// nature seule (vue masquée), on prend la meilleure combinaison de cette nature dans la
+/// main du monde, à défaut la plus faible possible. Qui n'a pas encore déclaré annonce sa
+/// meilleure combinaison, comme les joueurs du moteur. Nulles hors profil à annonces.
+pub fn world_announcements(state: &GameState) -> [i16; 2] {
+    if !state.has_announcements() || state.phase == Phase::Bidding {
+        return [0, 0];
+    }
+    if state.tricks_won[0] + state.tricks_won[1] > 0 {
+        return state.retained_announcements().points.map(|p| p as i16);
+    }
+    let trump = state.contract.trump;
+    let declared = core::array::from_fn(|s| {
+        // Main de départ : rien n'est encore joué hors du pli en cours.
+        let played = state.current_trick[s];
+        let hand = state.hands[s] | if played == EMPTY { 0 } else { card_to_bit(played) };
+        match state.declaration(s as u8) {
+            Declaration::Pending => best(hand, trump),
+            Declaration::Nothing => None,
+            Declaration::Known(c) => Some(c),
+            Declaration::Nature(n) => Some(
+                combinations(hand)
+                    .iter()
+                    .filter(|c| c.nature() == n)
+                    .max_by(|a, b| a.compare(*b, trump))
+                    .unwrap_or_else(|| weakest(n, trump)),
+            ),
+        }
+    });
+    attribute(declared, trump).points.map(|p| p as i16)
+}
+
+/// La plus faible combinaison d'une nature sous l'atout `trump` : suite la plus basse
+/// d'une couleur qui n'est pas l'atout, carré à 100 du rang le plus bas (ARB-14).
+fn weakest(n: Nature, trump: u8) -> Combination {
+    let suit = Suit::from_u8(if trump < 4 { (trump + 1) % 4 } else { 0 });
+    let run = |len: u8| Combination::Run { suit, len, top: ENGINE_RANK[len as usize - 1] };
+    match n {
+        Nature::Tierce => run(3),
+        Nature::Cinquante => run(4),
+        Nature::Cent => run(5),
+        Nature::Carre => Combination::Square { rank: if trump == TRUMP_NONE { 2 } else { 4 } },
+    }
+}
+
 /// Combinaisons d'une main : au plus deux suites (8 cartes) et deux carrés.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Combinations {
@@ -694,16 +762,19 @@ mod tests {
 
     /// T07 : déclaration avant la première carte, masque exact (la meilleure ou rien),
     /// nature seule pour les autres, résolution et révélation à la fin du premier pli.
-    #[test]
-    fn a_first_trick_with_announcements() {
+    /// Nord : carré de valets et tierce 7-8-9 à pique. Est : tierce 7-8-9 à carreau.
+    /// Sud : tierce 7-8-9 à trèfle. Ouest : rien.
+    fn t07_hands() -> [CardSet; 4] {
         let c = |suit: u8, rank: u8| make_card(Suit::from_u8(suit), rank);
-        // Nord : carré de valets et tierce 7-8-9 à pique. Est : tierce 7-8-9 à carreau.
-        // Sud : tierce 7-8-9 à trèfle. Ouest : rien.
         let north = hand(&[c(0, 3), c(1, 3), c(2, 3), c(3, 3), c(0, 0), c(0, 1), c(0, 2), c(3, 7)]);
         let east = hand(&[c(2, 0), c(2, 1), c(2, 2), c(1, 0), c(1, 1), c(3, 4), c(3, 5), c(2, 7)]);
         let south = hand(&[c(3, 0), c(3, 1), c(3, 2), c(1, 2), c(1, 6), c(1, 4), c(0, 7), c(0, 6)]);
-        let west = ALL_CARDS & !(north | east | south);
-        let mut s = playing([north, east, south, west], 1, house(true));
+        [north, east, south, ALL_CARDS & !(north | east | south)]
+    }
+
+    #[test]
+    fn a_first_trick_with_announcements() {
+        let mut s = playing(t07_hands(), 1, house(true));
 
         // Nord : « pas d'annonce » ou son carré, pas sa tierce ; une carte est refusée.
         assert!(s.awaiting_declaration());
@@ -885,5 +956,98 @@ mod tests {
             }
         }
         assert!(taker_lost > 50 && taker_counted > 50 && defense_counted > 20, "{taker_lost} {taker_counted} {defense_counted}");
+    }
+
+    // ---- Bots et recherche (ANN-05) ----
+
+    /// Le premier pli du scénario T07, chacun déclarant sa meilleure annonce et jouant sa
+    /// plus petite carte légale, arrêté quand `stop` le dit.
+    fn t07_until(stop: impl Fn(&GameState) -> bool) -> GameState {
+        let mut s = playing(t07_hands(), 1, house(true));
+        while !stop(&s) {
+            if s.awaiting_declaration() {
+                act(&mut s, default_declaration).unwrap();
+            } else {
+                act(&mut s, first_card).unwrap();
+            }
+        }
+        s
+    }
+
+    /// Les mondes tirés après la révélation d'un carré et d'une suite les respectent : les
+    /// cartes encore en main d'une annonce retenue restent chez son auteur, pour les trois
+    /// déterminisations, la source uniforme et le filtre des mondes.
+    #[test]
+    fn sampled_worlds_respect_revealed_announcements() {
+        use crate::search::determinize::{determinize, determinize_greedy, determinize_weighted};
+        use crate::worlds::{retain_valid, UniformWorldSource, WorldSource};
+        use rand::{rngs::StdRng, SeedableRng};
+        let s = t07_until(|s| s.tricks_won[0] + s.tricks_won[1] == 1);
+        let jacks = Combination::Square { rank: JACK }.cards() & !s.played_cards;
+        let clubs = Combination::Run { suit: Suit::Clubs, len: 3, top: 2 }.cards() & !s.played_cards;
+        assert_eq!((jacks.count_ones(), clubs.count_ones()), (4, 3), "rien de révélé n'est encore joué");
+
+        // Est regarde : Nord et Sud lui sont cachés, sauf ce que les annonces ont montré.
+        let view = crate::agent::masked_view(&s, 1, None);
+        let respects = |hands: &[CardSet; 4]| hands[0] & jacks == jacks && hands[2] & clubs == clubs;
+        let mut rng = StdRng::seed_from_u64(5);
+        let weights = [[1.0f32; 32]; 4];
+        for _ in 0..300 {
+            for world in [
+                determinize(&view, 1, &mut rng),
+                determinize_greedy(&view, 1, &mut rng),
+                determinize_weighted(&view, 1, &weights, &mut rng),
+            ] {
+                let world = world.expect("un monde existe");
+                assert!(respects(&world.hands), "{:?}", world.hands);
+            }
+        }
+        let worlds = UniformWorldSource.worlds(&view, 1, 300, &mut rng).unwrap();
+        assert_eq!(worlds.len(), 300);
+        assert!(worlds.iter().all(respects));
+
+        // Un monde qui donne un valet révélé à Ouest est rejeté.
+        let mut wrong = s.hands;
+        let jack = jacks & jacks.wrapping_neg();
+        let swap = wrong[3] & wrong[3].wrapping_neg();
+        wrong[0] = wrong[0] & !jack | swap;
+        wrong[3] = wrong[3] & !swap | jack;
+        assert_eq!(retain_valid(vec![s.hands, wrong], &view, 1), vec![s.hands]);
+    }
+
+    /// Le score des mondes de la recherche compte les annonces : retenues après la
+    /// résolution ; pendant le premier pli, l'attribution des déclarations du monde (qui n'a
+    /// pas déclaré annonce sa meilleure, une nature sans combinaison dans la main du monde
+    /// vaut la plus faible de cette nature).
+    #[test]
+    fn search_worlds_count_announcements() {
+        // Résolu : les annonces retenues, quel que soit le monde.
+        let resolved = t07_until(|s| s.tricks_won[0] + s.tricks_won[1] == 1);
+        assert_eq!(world_announcements(&resolved), [220, 0]);
+        let mut shuffled = resolved;
+        shuffled.hands.swap(0, 3);
+        assert_eq!(world_announcements(&shuffled), [220, 0]);
+
+        // Nord a annoncé et joué ; Est, Sud et Ouest annonceront leur meilleure : Nord-Sud
+        // l'emporte avec le carré.
+        let s = t07_until(|s| s.current_player == 1);
+        assert_eq!(s.declaration(1), Declaration::Pending);
+        assert_eq!(world_announcements(&s), [220, 0]);
+
+        // Vu d'Est, Nord n'a qu'une nature. Dans un monde où Nord n'a pas de carré, son
+        // annonce vaut le plus faible (dame, 100) ; Ouest, avec la main de Nord, annonce le
+        // carré de valets : Est-Ouest l'emporte et garde aussi la tierce d'Est.
+        let mut world = crate::agent::masked_view(&s, 1, None);
+        assert_eq!(world.declaration(0), Declaration::Nature(Nature::Carre));
+        let north_rest = s.hands[0];
+        world.hands[0] = s.hands[3];
+        world.hands[3] = north_rest | card_to_bit(s.current_trick[0]);
+        assert_eq!(world_announcements(&world), [0, 220]);
+        assert_eq!(weakest(Nature::Carre, 1), Combination::Square { rank: 4 });
+
+        // Hors profil à annonces : rien.
+        let mut legacy = s;
+        legacy.ruleset = RulesetId::UPSTREAM_LEGACY;
+        assert_eq!(world_announcements(&legacy), [0, 0]);
     }
 }

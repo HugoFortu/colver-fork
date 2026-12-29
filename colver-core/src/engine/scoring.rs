@@ -252,7 +252,8 @@ impl DealOutcome {
     /// à 100 sur capot) — ce que rend le solveur DD pour un monde.
     ///
     /// Le total de la donne vient de [`total_card_points`] ; un camp à 252 a fait
-    /// capot. `belote` est la belote finale par camp (voir [`final_belote`]).
+    /// capot. `belote` est la belote finale par camp (voir [`final_belote`]). Les annonces
+    /// sont celles du monde (`announce::world_announcements`).
     pub fn from_ns_card_points(state: &GameState, ns_card_pts: i16, belote: [i16; 2]) -> DealOutcome {
         let total = total_card_points(state, ns_card_pts);
         let card = [ns_card_pts, total - ns_card_pts];
@@ -265,12 +266,10 @@ impl DealOutcome {
         } else {
             Sweep::None
         };
-        DealOutcome::from_engine_points(
-            ScoredContract::from_state(state),
-            card,
-            sweep,
-            belote,
-        )
+        let mut outcome = DealOutcome::from_engine_points(ScoredContract::from_state(state), card, sweep, belote);
+        // Annonces de ce monde (ANN-05) : retenues, ou attribuées pendant le premier pli.
+        outcome.announcements = crate::announce::world_announcements(state);
+        outcome
     }
 
     /// Points du moteur (dix de der à 100 pour le camp qui a fait capot) ramenés à
@@ -762,7 +761,7 @@ pub fn generale_score_delta_with_belote(state: &GameState, made: bool, belote: [
         trick_points,
         sweep: if made { Sweep::Player(state.last_bidder) } else { Sweep::None },
         belote,
-        announcements: [0, 0],
+        announcements: crate::announce::world_announcements(state),
     };
     let s = score_for_state(state, &outcome);
     debug_assert_eq!(s.made, made);
