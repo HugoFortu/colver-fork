@@ -196,3 +196,20 @@ dans la branche du ticket suivant.
   un profil de tes règles avant leur ouverture.
 - Tests locaux : moteur 536 réussis / 0 échec / 53 ignorés (corpus compris), session 81,
   vérifications de la CI sans erreur.
+- PR #41 : CI verte au premier passage (« Rust — check & tests » 7 min 40 s, « La roue se
+  construit » 1 min 1 s), fusionnée le 29/12/2026 (12709b1). **Fin du lot P0.**
+
+### Lot P1 · Décisions du propriétaire sur l'entraînement
+- Sans les sources de l'auteur : renforcement retenu, l'avance sur le calendrier le permet.
+- Options écartées par le propriétaire :
+  - Mac bridé en journée ;
+  - PC fixe sous Windows. Sur sa RX 9070 XT, AMD écrit « No ML training support » pour PyTorch natif, et WSL2 est refusé.
+- Retenu (29/12/2026) : **le Mac, la nuit, branché, 3 h au plus par nuit**, local, sans pousser la machine. C'est l'accord durable qu'exige AGENTS.md au-delà de 10 minutes.
+
+### ML-01 · Décision sur le pipeline d'entraînement
+- Branche `feat/ml-01`, partie de `master` après la fusion de #41.
+- Installation de PyTorch 2.16.0 et NumPy 2.6.0 dans `.venv-train`, le seul usage du réseau.
+- Mesure surveillée de 5 minutes sous le harnais : état thermique resté normal, aucune pause, mémoire disponible jamais sous 39 %.
+- Imprévus : aucun, hors une erreur de mes propres commandes de test (découpage de variable sous zsh), corrigée avant le commit.
+- Rien n'est installé dans le système. L'agent `launchd` ne sera activé par le propriétaire qu'en ML-03, avec une première nuit d'1 h.
+

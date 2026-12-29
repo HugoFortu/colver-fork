@@ -1,0 +1,4 @@
+# Outillage d'entraînement (ML-01) : hors du moteur, jamais dans le chemin de jeu.
+# Environnement à part : python3.13 -m venv .venv-train && .venv-train/bin/pip install -r training/requirements.txt
+torch==2.16.0
+numpy==2.6.0
