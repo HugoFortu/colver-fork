@@ -115,8 +115,10 @@ annonces maximales à égalité). **ANN-03** : phase de déclaration au premier 
 nature seule publique (ARB-15), résolution à la fin du premier pli dans l'état, masquage dans
 `masked_view`, actions, événements et vue de la session. Les boucles et les bots déclarent leur
 meilleure annonce par une règle fixe. **ANN-04** : le score d'une donne jouée compte les annonces
-retenues (`DealOutcome::from_state`) ; S03, S04, S07, S21 vertes. Restent la décision des bots, la
-déterminisation et le score des mondes de recherche (ANN-05).
+retenues (`DealOutcome::from_state`) ; S03, S04, S07, S21 vertes. **ANN-05** : cartes des annonces
+révélées imposées aux mondes (`revealed_facts`), annonces dans le score des mondes d'IS-DD
+(`world_announcements`), arène avec annonces. Limites connues : les natures ne contraignent pas les
+mondes ; les bots déclarent par règle fixe et n'enchérissent pas en fonction de leurs annonces.
 
 ### 2.5 Belote
 

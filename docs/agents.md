@@ -76,8 +76,9 @@ trick under a profile with announcements). The loop declares for the player with
 `announce::default_declaration` (its best announcement) and does not pass the
 action to `observe`, because players do not read these indices yet. What is public
 about a declaration (its nature, then the retained announcements) is in the state
-that the players receive, through `masked_view`. ANN-05 will make the declaration
-a player decision.
+that the players receive, through `masked_view`, and the cards of a revealed
+announcement constrain every sampled world (`belote_facts`, ANN-05). Declaring is
+not a player decision yet.
 
 `init_deal` is also what resets per-deal state, so the same four players are
 reused across a whole match rather than rebuilt (and their models reloaded) each
