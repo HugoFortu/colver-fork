@@ -834,4 +834,56 @@ mod tests {
         }
         assert!(resolved_with_announcements > 300, "{resolved_with_announcements}");
     }
+
+    /// ANN-04 : le score d'une donne jouée compte les annonces retenues (le A du §7.1) ;
+    /// celles du preneur sont perdues s'il chute, celles de la défense s'il réussit un
+    /// contrat coinché (ARB-05 a).
+    #[test]
+    fn played_deals_score_their_retained_announcements() {
+        use crate::scoring::{score_deal, DealOutcome};
+        use crate::ruleset::ScoringPolicy;
+        use rand::{rngs::StdRng, Rng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(0xA404);
+        let ruleset = house(true);
+        let (mut taker_lost, mut taker_counted, mut defense_counted) = (0, 0, 0);
+        for deal in 0..3000 {
+            let hands = GameState::deal_random(0, &mut rng).hands;
+            let mut s = playing(hands, (deal % 6) as u8, ruleset);
+            s.contract.value = rng.gen_range(8..=12);
+            s.contract.coinche = rng.gen_range(0..3);
+            s.contract.team = rng.gen_range(0..2);
+            while !s.is_terminal() {
+                if s.awaiting_declaration() {
+                    act(&mut s, default_declaration).unwrap();
+                    continue;
+                }
+                let legal = s.legal_actions();
+                let options: Vec<u8> = (0..32).filter(|c| legal & 1 << c != 0).collect();
+                step_v2(&mut s, options[rng.gen_range(0..options.len())]).unwrap();
+            }
+            let retained = s.retained_announcements().points.map(|p| p as i16);
+            let outcome = DealOutcome::from_state(&s);
+            assert_eq!(outcome.announcements, retained);
+            let b = s.deal_breakdown().unwrap();
+            assert_eq!(b, score_deal(ScoringPolicy::Coinche, &outcome).unwrap());
+            let taker = s.contract.team as usize;
+            let defense = 1 - taker;
+            if !b.made {
+                // Chute : T = B_T, les annonces du preneur ne sont ni comptées ni transférées.
+                assert_eq!((b.announcements[taker], b.credited[taker]), (0, b.belote[taker]));
+                assert_eq!(b.announcements[defense], retained[defense]);
+                taker_lost += usize::from(retained[taker] > 0);
+            } else {
+                assert_eq!(b.announcements[taker], retained[taker]);
+                taker_counted += usize::from(retained[taker] > 0);
+                if s.contract.coinche == 0 {
+                    assert_eq!(b.announcements[defense], retained[defense]);
+                    defense_counted += usize::from(retained[defense] > 0);
+                } else {
+                    assert_eq!(b.announcements[defense], 0, "ARB-05 a");
+                }
+            }
+        }
+        assert!(taker_lost > 50 && taker_counted > 50 && defense_counted > 20, "{taker_lost} {taker_counted} {defense_counted}");
+    }
 }

@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 501 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | ANN-03 |
+| `cargo test -p colver-core` | 503 passés, 0 échec, 55 ignorés. Les ignorés comprennent un doctest et 2 groupes de fixtures de tes règles (CON-01, CLA-02). Corpus compris. | ANN-04 |
 | `cargo test -p colver-session` | 73 passés, 0 échec | ANN-03 |
 
 ## Évolution de la baseline de `colver-core`
@@ -46,6 +46,7 @@ Les autres historiques ont leur propre fichier :
 | ANN-01 | 494 | 56 |
 | ANN-02 | 497 | 56 |
 | ANN-03 | 501 | 56 |
+| ANN-04 | 503 | 55 |
 
 ## Choix par ticket
 
@@ -275,4 +276,17 @@ Les autres historiques ont leur propre fichier :
   - `legal_bid_mask` inchangé.
 
   L'écart vient vraisemblablement de la copie de 92 octets au lieu de 88 et de l'initialisation. Il est accepté : le champ tient dans le budget.
+
+### ANN-04 · Score avec annonces
+- Les formules du §7.1 avec A_T et A_D existaient depuis SCO-01. Les fixtures S03, S04, S07 et S21 passaient donc déjà au niveau de `score_deal` ; leur test n'est plus ignoré.
+- Ce qui manquait : `DealOutcome::from_state` mettait les annonces à 0. Il lit désormais `GameState::retained_announcements()`. Le score d'une donne jouée passe par là : `deal_breakdown`, `deal_score`, la boucle de match, l'arène et la session.
+- Le barème lui-même ne bouge pas. Les annonces du preneur sont perdues en chute (T = B_T), et celles de la défense quand le preneur réussit un contrat coinché (ARB-05 a).
+- Test sur 3 000 donnes jouées avec déclarations, dans les six modes, à divers montants et niveaux de coinche :
+  - le résultat lu dans l'état porte les annonces retenues ;
+  - le score égale `score_deal` de ce résultat ;
+  - chute : rien pour les annonces du preneur ;
+  - réussite coinchée : rien pour celles de la défense.
+
+  La donne scriptée d'ANN-03, jouée jusqu'au bout dans la session, marque bien ses 220 points d'annonces si Nord-Sud réussit.
+- Hors périmètre, pour ANN-05 : `DealOutcome::from_ns_card_points`, c'est-à-dire le score des mondes de la recherche (IS-DD, généralement), ignore encore les annonces. Les bots ne jouent donc pas encore en fonction d'elles.
 

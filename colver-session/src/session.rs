@@ -909,6 +909,26 @@ pub(crate) mod tests {
         let before = m.clone();
         assert_eq!(m.apply_action(next, Action::NoAnnouncement, m.revision()).unwrap_err().code, ErrorCode::InvalidAction);
         assert_eq!(m, before);
+
+        // ANN-04 : la donne marque les 220 points d'annonces de Nord-Sud s'ils réussissent,
+        // rien s'ils chutent ; Est-Ouest n'a rien de retenu.
+        let mut ended = None;
+        while m.phase() == Phase::Play {
+            let seat = m.current_player().unwrap();
+            let action = m.legal_actions(seat)[0];
+            let t = m.apply_action(seat, action, m.revision()).unwrap();
+            ended = ended.or(t.events.into_iter().find_map(|e| match e.event {
+                Event::DealEnded { result, .. } => Some(result),
+                _ => None,
+            }));
+        }
+        let b = scoring::deal_breakdown(&m.state).unwrap();
+        assert_eq!(b.announcements, if b.made { [220, 0] } else { [0, 0] });
+        let result = ended.expect("donne terminée");
+        assert_eq!((result.scores.ns, result.scores.ew), (i32::from(b.credited[0]), i32::from(b.credited[1])));
+        if b.made {
+            assert_eq!(b.credited[0], b.trick_points[0] + 80 + 220 + b.belote[0]);
+        }
     }
 
     /// À la clôture des enchères, chaque siège reçoit en privé ce qu'il pourra annoncer ;
