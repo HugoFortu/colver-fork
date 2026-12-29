@@ -173,6 +173,80 @@
       }
     },
     {
+      "audience": {
+        "seat": "south"
+      },
+      "event": {
+        "type": "announcement_proposed",
+        "seat": "south",
+        "announcements": [
+          {
+            "kind": "run",
+            "suit": "hearts",
+            "length": 3,
+            "high": "A"
+          }
+        ]
+      }
+    },
+    {
+      "audience": {
+        "seat": "south"
+      },
+      "event": {
+        "type": "player_acted",
+        "seat": "south",
+        "action": {
+          "type": "announce",
+          "announcement": {
+            "kind": "run",
+            "suit": "hearts",
+            "length": 3,
+            "high": "A"
+          }
+        }
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "announcement_declared",
+        "seat": "south",
+        "nature": "tierce"
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "announcement_declared",
+        "seat": "west",
+        "nature": null
+      }
+    },
+    {
+      "audience": "public",
+      "event": {
+        "type": "announcements_resolved",
+        "retained": [
+          {
+            "seat": "south",
+            "announcement": {
+              "kind": "run",
+              "suit": "hearts",
+              "length": 3,
+              "high": "A"
+            },
+            "cards": [
+              "QH",
+              "KH",
+              "AH"
+            ],
+            "points": 20
+          }
+        ]
+      }
+    },
+    {
       "audience": "public",
       "event": {
         "type": "belote",

@@ -84,6 +84,9 @@ pub fn play_deal_hidden(
     let mut decisions = Vec::new();
     let mut faults = Vec::new();
     while !state.is_terminal() {
+        if crate::game_loop::declare_for_the_player(state) {
+            continue;
+        }
         let seat = state.current_player();
         let before = *state;
         let bidding = before.phase == Phase::Bidding;

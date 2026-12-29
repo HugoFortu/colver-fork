@@ -317,9 +317,9 @@ impl PyBot {
     /// Choisit une action légale pour le siège du bot, sans la jouer.
     ///
     /// Renvoie `{"action", "source", "reason", "detail", "elapsed_ms"}` ; `source`
-    /// vaut `primary`, `forced`, `fallback` ou `first_legal`, `reason` dit pourquoi
-    /// le joueur principal n'a pas joué (`timeout`, `error`, `panic`,
-    /// `illegal_action`, `no_primary`). Lève `SessionError` si ce n'est pas au bot
+    /// vaut `primary`, `forced`, `rule` (déclaration d'annonce, règle fixe),
+    /// `fallback` ou `first_legal`, `reason` dit pourquoi le joueur principal n'a pas
+    /// joué (`timeout`, `error`, `panic`, `illegal_action`, `no_primary`). Lève `SessionError` si ce n'est pas au bot
     /// de jouer. Le GIL est libéré pendant le calcul ; le match ne peut pas être
     /// modifié pendant ce temps (`RuntimeError` « already borrowed »).
     fn decide(&mut self, py: Python<'_>, m: PyRef<'_, PyMatch>) -> PyResult<PyObject> {
@@ -331,6 +331,7 @@ impl PyBot {
         let (source, reason) = match &decision.source {
             DecisionSource::Forced => ("forced", None),
             DecisionSource::Primary => ("primary", None),
+            DecisionSource::Rule => ("rule", None),
             DecisionSource::Fallback(r) => ("fallback", Some(reason_parts(r))),
             DecisionSource::FirstLegal(r) => ("first_legal", Some(reason_parts(r))),
         };

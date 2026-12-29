@@ -5,13 +5,14 @@
 //! Elle ne contient jamais la graine, l'état du générateur ni une carte non jouée
 //! d'un autre siège.
 
+use colver_core::announce::Declaration;
 use colver_core::card::{card_count, CardIter, EMPTY};
 use colver_core::state::{GameState, Phase as CorePhase, TRUMP_ALL};
 use colver_core::trick::trick_winner;
 use serde::{Deserialize, Serialize};
 
 use crate::legacy;
-use crate::types::{Action, Card, Contract, Phase, Seat, Team};
+use crate::types::{Action, Announcement, Card, Contract, Nature, Phase, Seat, Team};
 
 /// Une valeur par équipe : `{"ns": …, "ew": …}`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -95,6 +96,35 @@ pub struct BeloteView {
     pub rebelote: bool,
 }
 
+/// Annonce retenue, montrée à tous à la résolution.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RevealedAnnouncement {
+    pub seat: Seat,
+    pub announcement: Announcement,
+    /// Les cartes de l'annonce.
+    pub cards: Vec<Card>,
+    /// Sa valeur sous l'atout du contrat.
+    pub points: u16,
+}
+
+/// Déclaration d'un siège au premier pli, telle que le siège qui regarde a le droit de la
+/// connaître.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnnouncementView {
+    pub seat: Seat,
+    /// Nature déclarée ; `null` pour « pas d'annonce ».
+    pub nature: Option<Nature>,
+    /// L'annonce en entier : la sienne, ou une annonce retenue après la résolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement: Option<Announcement>,
+    /// Après la résolution, pour une annonce : retenue ou non. Absent avant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained: Option<bool>,
+    /// Valeur d'une annonce retenue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<u16>,
+}
+
 /// Résultat d'une donne terminée.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DealResult {
@@ -138,6 +168,10 @@ pub struct PlayerView {
     /// Points de cartes ramassés dans la donne (dix de der compris en fin de donne).
     pub trick_points: ByTeam,
     pub belotes: Vec<BeloteView>,
+    /// Déclarations d'annonces de la donne, une par siège qui a déclaré, dans l'ordre des
+    /// sièges (profils à annonces). Absent si vide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub announcements: Vec<AnnouncementView>,
     pub match_scores: ByTeam,
     /// Donnes terminées du match, dans l'ordre.
     pub deals: Vec<DealResult>,
@@ -244,6 +278,63 @@ pub(crate) fn belotes(state: &GameState) -> Vec<BeloteView> {
         .map(|t| BeloteView {
             seat: seat(state.belote_player[t]),
             rebelote: state.belote[t] >= 2,
+        })
+        .collect()
+}
+
+/// Annonces retenues, une fois résolues, montrées en entier.
+pub(crate) fn revealed_announcements(state: &GameState) -> Vec<RevealedAnnouncement> {
+    if !state.announcements_resolved() {
+        return Vec::new();
+    }
+    (0..4u8)
+        .filter_map(|s| match state.declaration(s) {
+            Declaration::Known(c) => Some(RevealedAnnouncement {
+                seat: seat(s),
+                announcement: legacy::announcement_from_engine(c)?,
+                cards: cards(c.cards()),
+                points: c.points(state.contract.trump),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Déclarations vues par `viewer`. Des autres sièges, la nature seule jusqu'à la
+/// résolution ; après, les annonces retenues en entier. La sienne en entier, prise dans ses
+/// propres actions (`own`) : après la résolution, l'état ne garde d'une annonce perdue que
+/// sa nature.
+pub(crate) fn announcements(state: &GameState, viewer: Seat, own: Option<Announcement>) -> Vec<AnnouncementView> {
+    let resolved = state.announcements_resolved();
+    let trump = state.contract.trump;
+    (0..4u8)
+        .filter_map(|s| {
+            let who = seat(s);
+            let mine = who == viewer;
+            let view = |nature, announcement, retained, points| AnnouncementView {
+                seat: who,
+                nature,
+                announcement,
+                retained,
+                points,
+            };
+            match state.declaration(s) {
+                Declaration::Pending => None,
+                Declaration::Nothing => Some(view(None, None, None, None)),
+                Declaration::Known(c) => {
+                    let nature = Some(legacy::nature_from_engine(c.nature()));
+                    if resolved {
+                        let a = legacy::announcement_from_engine(c);
+                        Some(view(nature, a, Some(true), Some(c.points(trump))))
+                    } else {
+                        Some(view(nature, if mine { own } else { None }, None, None))
+                    }
+                }
+                Declaration::Nature(n) => {
+                    let nature = Some(legacy::nature_from_engine(n));
+                    Some(view(nature, if mine { own } else { None }, resolved.then_some(false), None))
+                }
+            }
         })
         .collect()
 }

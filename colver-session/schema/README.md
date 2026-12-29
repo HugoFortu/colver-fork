@@ -41,13 +41,23 @@ Les fichiers de `v1/` sont des **exemples de référence** : les tests de la cra
 | Coinche (ou contre) | `{"type":"coinche"}` |
 | Surcoinche (ou surcontre) | `{"type":"surcoinche"}` |
 | Jouer une carte | `{"type":"play_card","card":"JH"}` |
+| Annoncer (premier pli) | `{"type":"announce","announcement":{"kind":"run","suit":"hearts","length":3,"high":"K"}}` |
+| Annoncer un carré | `{"type":"announce","announcement":{"kind":"square","rank":"J"}}` |
+| Pas d'annonce | `{"type":"no_announcement"}` |
 
 Le schéma décrit la **forme** d'une action, pas sa légalité : un montant, un mode d'atout ou une
 générale peuvent être bien formés et refusés par le profil de règles de la partie
 (`INVALID_ACTION`). Le profil historique `upstream_legacy` n'accepte que les enchères de 80 à 160
 par 10 et le capot, en couleur.
 
-Les annonces et la prise de la belote classique s'ajouteront comme nouveaux types d'action.
+**Annonces** (ANN-03, profils à annonces seulement) : au premier pli, chaque joueur déclare avant de
+jouer sa carte, qu'il ait ou non une combinaison. Ses actions légales sont alors `no_announcement`
+et ses annonces possibles (la meilleure de sa main et ses ex æquo) ; une carte est refusée
+(`INVALID_ACTION`) tant qu'il n'a pas déclaré, une déclaration hors de ce moment aussi. Une suite
+s'écrit par sa couleur, sa longueur (3 à 8) et sa plus haute carte dans l'ordre naturel
+7 8 9 10 V D R A (`high`, code de rang `7` … `10`, `J`, `Q`, `K`, `A`) ; un carré par son rang.
+
+La prise de la belote classique s'ajoutera comme nouveau type d'action.
 
 ## Vue d'un joueur
 
@@ -56,8 +66,15 @@ Les annonces et la prise de la belote classique s'ajouteront comme nouveaux type
 (`bids`), le contrat (`contract`, avec `bidder` et `coinche`), le pli en cours (`current_trick`,
 cartes dans l'ordre de jeu à partir du meneur) et le dernier pli terminé (`last_trick`, avec
 `winner`), les plis et points de cartes ramassés (`tricks_won`, `trick_points`), les belotes
-annoncées (`belotes`), les scores (`match_scores`, `deals`), le gagnant éventuel (`winner`) et
-ses actions légales (`legal_actions`, vide si ce n'est pas son tour).
+annoncées (`belotes`), les déclarations d'annonces (`announcements`, absent sans déclaration), les
+scores (`match_scores`, `deals`), le gagnant éventuel (`winner`) et ses actions légales
+(`legal_actions`, vide si ce n'est pas son tour).
+
+Une ligne d'`announcements` par siège qui a déclaré : `seat`, `nature` (`"tierce"`, `"cinquante"`,
+`"cent"`, `"carre"`, ou `null` pour « pas d'annonce »), et, selon ce que le siège qui regarde a le
+droit de savoir, `announcement` (la sienne toujours ; celles des autres seulement si elles sont
+retenues), `retained` (après la résolution) et `points` (annonce retenue). Avant la fin du premier
+pli, personne ne voit plus que la nature des annonces des autres.
 
 Une vue ne contient **jamais** une carte non jouée d'un autre siège, la graine ni l'état du
 générateur. La vue complète est envoyée à la connexion et à la reconnexion ; les événements
@@ -73,14 +90,19 @@ seulement).
 |---|---|---|
 | `deal_started` | public | numéro de donne, donneur |
 | `hand_dealt` | **privé** : le siège concerné | les 8 cartes de sa main |
-| `player_acted` | public | siège et action (parole ou carte) |
+| `player_acted` | public ; **privé** pour une déclaration d'annonce | siège et action |
 | `contract_set` | public | contrat à la clôture des enchères |
+| `announcement_proposed` | **privé** : le siège concerné | ses annonces possibles, à la clôture des enchères (vide : rien) |
+| `announcement_declared` | public | siège et nature de sa déclaration (`null` : pas d'annonce) |
+| `announcements_resolved` | public | à la fin du premier pli, les seules annonces retenues : siège, annonce, cartes, points |
 | `belote` | public | siège ; `rebelote` à la seconde carte |
 | `trick_won` | public | numéro du pli, meneur, cartes, gagnant |
 | `deal_ended` | public | résultat de la donne (annulée ou non) et scores du match |
 | `match_ended` | public | équipe gagnante et scores finaux |
 
-Aucun événement public ne contient une carte non jouée. `hand_dealt` est le seul événement privé.
+Aucun événement public ne contient une carte non jouée, sauf les cartes des annonces retenues, que
+`announcements_resolved` montre (ARB-03). Événements privés : `hand_dealt`, `announcement_proposed`,
+et `player_acted` d'une déclaration d'annonce.
 
 ## Journal et snapshot (côté serveur)
 

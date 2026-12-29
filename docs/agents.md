@@ -71,6 +71,14 @@ and the whole auction. That is what keeps belief states, world samplers and
 credibility judges in sync with the game. A loop that skips one `observe` gives
 you an agent that plays slightly worse for reasons nobody can find.
 
+One exception, for now: announcement declarations (ANN-03, indices 32–36, first
+trick under a profile with announcements). The loop declares for the player with
+`announce::default_declaration` (its best announcement) and does not pass the
+action to `observe`, because players do not read these indices yet. What is public
+about a declaration (its nature, then the retained announcements) is in the state
+that the players receive, through `masked_view`. ANN-05 will make the declaration
+a player decision.
+
 `init_deal` is also what resets per-deal state, so the same four players are
 reused across a whole match rather than rebuilt (and their models reloaded) each
 deal.

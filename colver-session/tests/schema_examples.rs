@@ -3,7 +3,7 @@
 
 use colver_session::legacy::LegacyAction;
 use colver_session::{
-    Action, Audience, Card, CoincheLevel, Contract, ErrorCode, Event, EventRecord, Match,
+    Action, Announcement, Audience, Card, CoincheLevel, Contract, ErrorCode, Event, EventRecord, Match,
     Operation, Phase, PlayerView, SessionError, Seat, Suit, Team, Trump, TrustedSnapshot,
     SCHEMA_VERSION,
 };
@@ -61,6 +61,9 @@ fn action_examples_round_trip_and_cover_every_shape() {
     assert!(has(&|a| matches!(a, Action::Bid { contract: Contract::Points { .. } })));
     assert!(has(&|a| matches!(a, Action::Bid { contract: Contract::Capot { .. } })));
     assert!(has(&|a| matches!(a, Action::Bid { contract: Contract::Generale { .. } })));
+    assert!(has(&|a| matches!(a, Action::Announce { announcement: Announcement::Run { .. } })));
+    assert!(has(&|a| matches!(a, Action::Announce { announcement: Announcement::Square { .. } })));
+    assert!(has(&|a| matches!(a, Action::NoAnnouncement)));
 }
 
 #[test]
@@ -136,10 +139,19 @@ fn event_examples_round_trip_and_cover_every_event() {
     assert!(has(&|r| matches!(r.event, Event::TrickWon { .. })));
     assert!(has(&|r| matches!(r.event, Event::DealEnded { .. })));
     assert!(has(&|r| matches!(r.event, Event::MatchEnded { .. })));
+    assert!(has(&|r| matches!(r.event, Event::AnnouncementProposed { .. })));
+    assert!(has(&|r| matches!(r.event, Event::AnnouncementDeclared { .. })));
+    assert!(has(&|r| matches!(r.event, Event::AnnouncementsResolved { .. })));
     for record in &records {
-        // Une main n'est jamais publique, et un événement privé est toujours une main.
+        // Privés, et seulement eux : la main, les annonces proposées, et l'action d'une
+        // déclaration (les autres n'en reçoivent que la nature).
         let private = matches!(record.audience, Audience::Seat(_));
-        assert_eq!(private, matches!(record.event, Event::HandDealt { .. }), "{record:?}");
+        let secret = match &record.event {
+            Event::HandDealt { .. } | Event::AnnouncementProposed { .. } => true,
+            Event::PlayerActed { action, .. } => action.is_declaration(),
+            _ => false,
+        };
+        assert_eq!(private, secret, "{record:?}");
     }
 }
 

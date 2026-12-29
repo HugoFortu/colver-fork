@@ -5,6 +5,7 @@
 //! ne change ni l'état, ni le générateur, ni l'historique, ni la révision.
 //! Aucune entrée ne peut faire paniquer l'API.
 
+use colver_core::announce::{self, combinations, declarable, ANNOUNCE, NO_ANNOUNCEMENT};
 use colver_core::bid_schema::{apply_bid, legal_bid_mask};
 use colver_core::card::{card_to_bit, NUM_CARDS};
 use colver_core::{match_end, scoring};
@@ -15,7 +16,7 @@ use crate::error::{ErrorCode, SessionError};
 use crate::event::{Event, EventRecord, Transition};
 use crate::legacy::LegacyAction;
 use crate::rng::SplitMix64;
-use crate::types::{Action, Card, Phase, Seat, Team};
+use crate::types::{Action, Announcement, Card, Phase, Seat, Team};
 use crate::view::{self, SeatAction, ByTeam, DealResult, PlayerView};
 use crate::SCHEMA_VERSION;
 
@@ -162,6 +163,8 @@ impl Match {
         match self.state.phase {
             // Masque élargi (schéma v2, ACT-01) : profil et moteur compris.
             CorePhase::Bidding => legal_bid_mask(&self.state).indices().filter_map(Action::from_bid_index_v2).collect(),
+            // Premier pli, avant sa carte, sous un profil à annonces : la déclaration (ANN-03).
+            CorePhase::Playing if self.state.awaiting_declaration() => declarations(&self.state, seat),
             CorePhase::Playing => {
                 let mask = self.state.legal_actions();
                 (0..NUM_CARDS as u8)
@@ -187,18 +190,14 @@ impl Match {
             current_player: self.current_player(),
             own_hand: self.hand(seat),
             hand_sizes: view::hand_sizes(state),
-            bids: self
-                .deal_actions
-                .iter()
-                .copied()
-                .filter(|a| !matches!(a.action, Action::PlayCard { .. }))
-                .collect(),
+            bids: self.deal_actions.iter().copied().filter(|a| a.action.is_bid()).collect(),
             contract: view::contract_view(state),
             current_trick: view::current_trick(state),
             last_trick: view::completed_tricks(state).pop(),
             tricks_won: ByTeam::new([i32::from(state.tricks_won[0]), i32::from(state.tricks_won[1])]),
             trick_points: ByTeam::new([i32::from(state.points[0]), i32::from(state.points[1])]),
             belotes: view::belotes(state),
+            announcements: view::announcements(state, seat, self.own_announcement(seat)),
             match_scores: ByTeam::new(self.scores),
             deals: self.results.clone(),
             winner: self.winner(),
@@ -210,8 +209,9 @@ impl Match {
     ///
     /// Erreurs, dans l'ordre de vérification : `MATCH_OVER`, `STALE_REVISION`,
     /// `WRONG_PHASE` (entre deux donnes, ou action d'une autre phase), `NOT_YOUR_TURN`,
-    /// `INVALID_ACTION` (illégale, carte absente de la main, ou non représentable
-    /// par le profil). En cas d'erreur, rien ne change.
+    /// `INVALID_ACTION` (illégale, carte absente de la main, carte avant sa déclaration
+    /// d'annonce, déclaration hors de son moment, ou non représentable par le profil). En
+    /// cas d'erreur, rien ne change.
     pub fn apply_action(
         &mut self,
         seat: Seat,
@@ -223,8 +223,7 @@ impl Match {
             return Err(ErrorCode::WrongPhase.into());
         }
         let in_bidding = self.state.phase == CorePhase::Bidding;
-        let is_bid_action = !matches!(action, Action::PlayCard { .. });
-        if in_bidding != is_bid_action {
+        if in_bidding != action.is_bid() {
             return Err(ErrorCode::WrongPhase.into());
         }
         if self.current_player() != Some(seat) {
@@ -238,6 +237,12 @@ impl Match {
                 Some(i) if legal_bid_mask(&self.state).contains(i) => i,
                 _ => return Err(ErrorCode::InvalidAction.into()),
             }
+        } else if self.state.awaiting_declaration() {
+            // Avant sa première carte : sa déclaration d'annonce, et rien d'autre.
+            match declaration_index(&self.state, action) {
+                Some(i) if announce::declaration_mask(&self.state) & 1 << (i - NO_ANNOUNCEMENT) != 0 => i,
+                _ => return Err(ErrorCode::InvalidAction.into()),
+            }
         } else {
             match action.to_legacy() {
                 Some(LegacyAction::Card(i)) if self.state.legal_actions() & (1u64 << i) != 0 => i,
@@ -247,20 +252,39 @@ impl Match {
 
         // Validé : seule partie qui modifie l'état.
         let before = self.state;
+        let declaring = action.is_declaration();
         if in_bidding {
             apply_bid(&mut self.state, index).expect("enchère validée sur le masque v2");
+        } else if declaring {
+            announce::apply_declaration(&mut self.state, index).expect("déclaration validée sur le masque");
         } else {
             self.state.step(index);
         }
-        let mut events = vec![EventRecord::public(Event::PlayerActed { seat, action })];
+        // Une déclaration n'est connue en entier que de son auteur ; les autres n'en
+        // apprennent que la nature (ARB-15).
+        let mut events = if declaring {
+            let nature = match action {
+                Action::Announce { announcement } => {
+                    Some(crate::legacy::nature_from_engine(crate::legacy::announcement_to_engine(announcement).nature()))
+                }
+                _ => None,
+            };
+            vec![
+                EventRecord::private(seat, Event::PlayerActed { seat, action }),
+                EventRecord::public(Event::AnnouncementDeclared { seat, nature }),
+            ]
+        } else {
+            vec![EventRecord::public(Event::PlayerActed { seat, action })]
+        };
         self.deal_actions.push(SeatAction { seat, action });
         if in_bidding {
             if self.state.phase == CorePhase::Playing {
                 if let Some(contract) = view::contract_view(&self.state) {
                     events.push(EventRecord::public(Event::ContractSet { contract }));
                 }
+                self.proposal_events(&mut events);
             }
-        } else {
+        } else if !declaring {
             self.play_events(&before, seat, &mut events);
         }
         if self.state.is_terminal() {
@@ -321,7 +345,29 @@ impl Match {
         events
     }
 
-    /// Belote et pli terminé, déduits de l'état avant et après la carte.
+    /// Annonce que `seat` a déclarée dans la donne en cours (ses propres actions).
+    fn own_announcement(&self, seat: Seat) -> Option<Announcement> {
+        self.deal_actions.iter().find_map(|a| match a.action {
+            Action::Announce { announcement } if a.seat == seat => Some(announcement),
+            _ => None,
+        })
+    }
+
+    /// À la clôture des enchères, sous un profil à annonces : à chaque siège, en privé, ce
+    /// qu'il pourra annoncer (ANN-03, « proposition privée »).
+    fn proposal_events(&self, events: &mut Vec<EventRecord>) {
+        if !self.state.has_announcements() {
+            return;
+        }
+        for seat in Seat::ALL {
+            let hand = self.state.hands[seat.index() as usize];
+            let announcements = proposed(hand, self.state.contract.trump);
+            events.push(EventRecord::private(seat, Event::AnnouncementProposed { seat, announcements }));
+        }
+    }
+
+    /// Belote, pli terminé et, à la fin du premier pli, résolution des annonces, déduits de
+    /// l'état avant et après la carte.
     fn play_events(&self, before: &GameState, seat: Seat, events: &mut Vec<EventRecord>) {
         let team = seat.team().index() as usize;
         if self.state.belote[team] != before.belote[team] {
@@ -349,6 +395,11 @@ impl Match {
                 events.push(EventRecord::public(Event::TrickWon {
                     number: done_after,
                     trick,
+                }));
+            }
+            if done_after == 1 && self.state.has_announcements() {
+                events.push(EventRecord::public(Event::AnnouncementsResolved {
+                    retained: view::revealed_announcements(&self.state),
                 }));
             }
         }
@@ -390,6 +441,40 @@ impl Match {
             }
             None => Stage::DealOver,
         };
+    }
+}
+
+/// Annonces que permet une main (la meilleure et ses ex æquo, ARB-03).
+fn proposed(hand: u32, trump: u8) -> Vec<Announcement> {
+    let mask = declarable(hand, trump);
+    combinations(hand)
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| mask & 2 << k != 0)
+        .filter_map(|(_, c)| crate::legacy::announcement_from_engine(c))
+        .collect()
+}
+
+/// Déclarations légales du joueur actif : « pas d'annonce », puis ses annonces possibles.
+fn declarations(state: &GameState, seat: Seat) -> Vec<Action> {
+    let hand = state.hands[seat.index() as usize];
+    let mut out = vec![Action::NoAnnouncement];
+    out.extend(proposed(hand, state.contract.trump).into_iter().map(|announcement| Action::Announce { announcement }));
+    out
+}
+
+/// Indice moteur d'une déclaration du joueur actif : [`NO_ANNOUNCEMENT`], ou [`ANNOUNCE`] + le
+/// rang de la combinaison parmi celles de sa main ; `None` si elle n'y est pas.
+pub(crate) fn declaration_index(state: &GameState, action: Action) -> Option<u8> {
+    match action {
+        Action::NoAnnouncement => Some(NO_ANNOUNCEMENT),
+        Action::Announce { announcement } => {
+            let wanted = crate::legacy::announcement_to_engine(announcement);
+            let hand = state.hands[state.current_player as usize];
+            let k = combinations(hand).iter().position(|c| c == wanted)?;
+            Some(ANNOUNCE + k as u8)
+        }
+        _ => None,
     }
 }
 
@@ -571,7 +656,8 @@ pub(crate) mod tests {
         m.state = state;
 
         let mut belotes = Vec::new();
-        for _ in 0..32 {
+        // 32 cartes, et au premier pli les déclarations d'annonces du profil (ANN-03).
+        while m.phase() == Phase::Play {
             let seat = m.current_player().unwrap();
             let card = m.legal_actions(seat)[0];
             let t = m.apply_action(seat, card, m.revision()).unwrap();
@@ -665,10 +751,21 @@ pub(crate) mod tests {
     /// donnent à ce siège la même vue et les mêmes actions légales.
     #[test]
     fn views_depend_only_on_own_hand_and_public_information() {
+        views_depend_only_on_own_hand(12, |seed| Match::create(UPSTREAM_LEGACY, seed).unwrap().0);
+    }
+
+    /// T13 étendu aux annonces (ANN-03) : sous `house_coinche`, déclarations comprises. Les
+    /// matchs y finissent plus vite (générale, TA) : plus de graines pour autant de mondes.
+    #[test]
+    fn views_with_announcements_depend_only_on_own_hand_and_public_information() {
+        views_depend_only_on_own_hand(16, house_coinche);
+    }
+
+    fn views_depend_only_on_own_hand(seeds: u64, new_match: fn(u64) -> Match) {
         let mut rng = SplitMix64::new(0x7E13);
         let (mut worlds_checked, mut worlds_different) = (0u32, 0u32);
-        for seed in 0..12u64 {
-            let (mut m, _) = Match::create(UPSTREAM_LEGACY, seed).unwrap();
+        for seed in 0..seeds {
+            let mut m = new_match(seed);
             for _ in 0..300 {
                 if m.phase() == Phase::MatchOver {
                     break;
@@ -697,5 +794,162 @@ pub(crate) mod tests {
         }
         assert!(worlds_checked > 10_000, "{worlds_checked}");
         assert!(worlds_different * 10 > worlds_checked * 8, "{worlds_different}/{worlds_checked}");
+    }
+
+    // ---- Annonces (ANN-03) ----
+
+    use crate::types::{Announcement, Nature, Rank, Suit};
+    use crate::view::{AnnouncementView, RevealedAnnouncement};
+
+    /// Événements d'une transition, avec leurs destinataires.
+    fn records(t: &Transition) -> Vec<(crate::event::Audience, Event)> {
+        t.events.iter().map(|r| (r.audience, r.event.clone())).collect()
+    }
+
+    fn seat(i: u8) -> Seat {
+        Seat::from_index(i).unwrap()
+    }
+
+    /// T07 et ce que voit chaque siège à chaque étape : déclarations avant la première carte,
+    /// nature seule pour les autres, résolution à la fin du premier pli, révélation des
+    /// seules annonces retenues.
+    #[test]
+    fn announcements_are_declared_resolved_and_revealed() {
+        use crate::event::Audience;
+        use colver_core::state::Contract as CoreContract;
+        let mut m = house_coinche(1);
+        let bits = |list: &[u8]| list.iter().fold(0u32, |a, &c| a | card_to_bit(c));
+        // Nord : carré de valets (et tierce 7-8-9 à pique, moins forte). Est : tierce 7-8-9 à
+        // carreau. Sud : tierce 7-8-9 à trèfle. Ouest : rien.
+        let north = bits(&[3, 11, 19, 27, 0, 1, 2, 31]);
+        let east = bits(&[16, 17, 18, 8, 9, 28, 29, 23]);
+        let south = bits(&[24, 25, 26, 10, 14, 12, 7, 6]);
+        let mut state = GameState::new(3, [north, east, south, !(north | east | south)]);
+        state.ruleset = m.state.ruleset;
+        state.phase = CorePhase::Playing;
+        state.contract = CoreContract { trump: 1, value: 8, team: 0, coinche: 0 };
+        state.trick_lead = 0;
+        state.current_player = 0;
+        m.state = state;
+
+        let jacks = Announcement::Square { rank: Rank::Jack };
+        let tierce = |suit| Announcement::Run { suit, length: 3, high: Rank::Nine };
+        let announce = |announcement| Action::Announce { announcement };
+        let expected: [(Vec<Action>, Action, Option<Nature>); 4] = [
+            (vec![Action::NoAnnouncement, announce(jacks)], announce(jacks), Some(Nature::Carre)),
+            (vec![Action::NoAnnouncement, announce(tierce(Suit::Diamonds))], announce(tierce(Suit::Diamonds)), Some(Nature::Tierce)),
+            (vec![Action::NoAnnouncement, announce(tierce(Suit::Clubs))], announce(tierce(Suit::Clubs)), Some(Nature::Tierce)),
+            (vec![Action::NoAnnouncement], Action::NoAnnouncement, None),
+        ];
+        for (i, (legal, choice, nature)) in expected.into_iter().enumerate() {
+            let who = seat(i as u8);
+            assert_eq!(m.current_player(), Some(who));
+            assert_eq!(m.legal_actions(who), legal, "la meilleure annonce ou rien");
+            // Une carte avant la déclaration est refusée, sans rien changer.
+            let card = Action::PlayCard { card: m.hand(who)[0] };
+            let before = m.clone();
+            assert_eq!(m.apply_action(who, card, m.revision()).unwrap_err().code, ErrorCode::InvalidAction);
+            assert_eq!(m, before);
+            // La déclaration : l'action en privé, la nature seule en public.
+            let t = m.apply_action(who, choice, m.revision()).unwrap();
+            assert_eq!(
+                records(&t),
+                vec![
+                    (Audience::Seat(who), Event::PlayerActed { seat: who, action: choice }),
+                    (Audience::Public, Event::AnnouncementDeclared { seat: who, nature }),
+                ]
+            );
+            // Chacun voit la nature ; l'annonce en entier, seulement l'auteur.
+            for viewer in Seat::ALL {
+                let line = m.observe(viewer).announcements.into_iter().find(|a| a.seat == who).unwrap();
+                let own = match choice {
+                    Action::Announce { announcement } if viewer == who => Some(announcement),
+                    _ => None,
+                };
+                assert_eq!(line, AnnouncementView { seat: who, nature, announcement: own, retained: None, points: None });
+                assert!(m.observe(viewer).bids.iter().all(|b| b.action.is_bid()));
+            }
+            if i < 3 {
+                let card = m.legal_actions(who)[0];
+                assert!(matches!(card, Action::PlayCard { .. }), "déclaration faite, la carte");
+                m.apply_action(who, card, m.revision()).unwrap();
+            }
+        }
+
+        // Dernière carte du premier pli : résolution. Nord-Sud a la meilleure annonce et
+        // valide les deux siennes ; la tierce d'Est est perdue, jamais montrée.
+        let card = m.legal_actions(seat(3))[0];
+        let t = m.apply_action(seat(3), card, m.revision()).unwrap();
+        let resolved = t.events.iter().find_map(|r| match &r.event {
+            Event::AnnouncementsResolved { retained } => Some((r.audience, retained.clone())),
+            _ => None,
+        });
+        let cards = |list: &[u8]| list.iter().filter_map(|&c| Card::from_index(c)).collect::<Vec<_>>();
+        let revealed = vec![
+            RevealedAnnouncement { seat: seat(0), announcement: jacks, cards: cards(&[3, 11, 19, 27]), points: 200 },
+            RevealedAnnouncement { seat: seat(2), announcement: tierce(Suit::Clubs), cards: cards(&[24, 25, 26]), points: 20 },
+        ];
+        assert_eq!(resolved, Some((Audience::Public, revealed)));
+        for viewer in Seat::ALL {
+            let lines = m.observe(viewer).announcements;
+            let east_own = (viewer == seat(1)).then_some(tierce(Suit::Diamonds));
+            assert_eq!(
+                lines,
+                vec![
+                    AnnouncementView { seat: seat(0), nature: Some(Nature::Carre), announcement: Some(jacks), retained: Some(true), points: Some(200) },
+                    AnnouncementView { seat: seat(1), nature: Some(Nature::Tierce), announcement: east_own, retained: Some(false), points: None },
+                    AnnouncementView { seat: seat(2), nature: Some(Nature::Tierce), announcement: Some(tierce(Suit::Clubs)), retained: Some(true), points: Some(20) },
+                    AnnouncementView { seat: seat(3), nature: None, announcement: None, retained: None, points: None },
+                ],
+                "vue de {viewer:?}"
+            );
+        }
+        // Plus aucune déclaration au deuxième pli.
+        let next = m.current_player().unwrap();
+        let before = m.clone();
+        assert_eq!(m.apply_action(next, Action::NoAnnouncement, m.revision()).unwrap_err().code, ErrorCode::InvalidAction);
+        assert_eq!(m, before);
+    }
+
+    /// À la clôture des enchères, chaque siège reçoit en privé ce qu'il pourra annoncer ;
+    /// pendant les enchères, une déclaration est hors phase.
+    #[test]
+    fn announcement_proposals_are_private() {
+        use crate::event::Audience;
+        use crate::types::{Contract, Trump};
+        let mut with_announcement = 0;
+        for seed in 0..30 {
+            let mut m = house_coinche(seed);
+            let opener = m.current_player().unwrap();
+            let before = m.clone();
+            assert_eq!(m.apply_action(opener, Action::NoAnnouncement, m.revision()).unwrap_err().code, ErrorCode::WrongPhase);
+            assert_eq!(m, before);
+            let bid = Action::Bid { contract: Contract::Points { value: 80, trump: Trump::Spades } };
+            let mut t = m.apply_action(opener, bid, m.revision()).unwrap();
+            for _ in 0..3 {
+                let seat = m.current_player().unwrap();
+                t = m.apply_action(seat, Action::Pass, m.revision()).unwrap();
+            }
+            let proposals: Vec<_> = records(&t)
+                .into_iter()
+                .filter_map(|(audience, e)| match e {
+                    Event::AnnouncementProposed { seat, announcements } => Some((audience, seat, announcements)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(proposals.len(), 4);
+            for (audience, who, announcements) in proposals {
+                assert_eq!(audience, Audience::Seat(who));
+                assert_eq!(announcements, proposed(m.state.hands[who.index() as usize], 0));
+                with_announcement += usize::from(!announcements.is_empty());
+            }
+            // La première à déclarer est celle qui entame, avec les annonces proposées.
+            let leader = m.current_player().unwrap();
+            let offered = proposed(m.state.hands[leader.index() as usize], 0);
+            let mut legal = vec![Action::NoAnnouncement];
+            legal.extend(offered.into_iter().map(|announcement| Action::Announce { announcement }));
+            assert_eq!(m.legal_actions(leader), legal);
+        }
+        assert!(with_announcement > 10, "{with_announcement}");
     }
 }

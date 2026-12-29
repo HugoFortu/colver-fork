@@ -14,8 +14,8 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 497 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | ANN-02 |
-| `cargo test -p colver-session` | 69 passés, 0 échec | TRU-06 |
+| `cargo test -p colver-core` | 501 passés, 0 échec, 56 ignorés. Les ignorés comprennent un doctest et 3 groupes de fixtures de tes règles (ANN-04, CON-01, CLA-02). Corpus compris. | ANN-03 |
+| `cargo test -p colver-session` | 73 passés, 0 échec | ANN-03 |
 
 ## Évolution de la baseline de `colver-core`
 
@@ -45,6 +45,7 @@ Les autres historiques ont leur propre fichier :
 | TRU-06 | 491 | 56 |
 | ANN-01 | 494 | 56 |
 | ANN-02 | 497 | 56 |
+| ANN-03 | 501 | 56 |
 
 ## Choix par ticket
 
@@ -247,4 +248,31 @@ Les autres historiques ont leur propre fichier :
 - `best(hand, trump)` donne l'annonce d'un joueur (ARB-03). `attribute(declared, trump)` donne les annonces retenues par siège et les points par camp. Un camp strictement meilleur valide toutes ses annonces ; à égalité des meilleures, seules les annonces de force maximale sont retenues, dans les deux camps.
 - Règle ajoutée par la politique de repli, **ARB-14** (§9) : entre carrés de même valeur, l'ordre hors atout A > 10 > R > D > V > 9. En SA, cela donne R > D > V > 9 pour les carrés à 100. Le §5 n'écrivait que « A > 10 > R > D », c'est-à-dire l'ordre de la couleur, et aucune source ne traite le SA. À valider par le propriétaire.
 - Tests : les trois tests complémentaires du §8 (tierces égales, deux cents égaux et tierce perdue, suites longue et courte), le camp strictement meilleur, la hiérarchie complète (dont ARB-14) et la meilleure annonce d'une main. Une erreur dans mon propre attendu a été corrigée en écrivant le test : en SA, un carré de 9 vaut 100 et bat un cent.
+
+### ANN-03 · Phase de déclaration
+- **État** : `GameState::declarations`, un octet par siège, ajouté à la fin (décalage 88). La taille passe de 88 à 92 octets, sous le plafond de 96, et aucun champ ne bouge. Le test de disposition `test_ruleset_id_takes_the_old_padding_byte` attend désormais 92 octets et le nouveau décalage : c'est le seul attendu existant modifié dans le moteur. Codage : 0 en attente, 1 « pas d'annonce », 2–7 carré, 8–199 suite, `0xF0` + nature.
+- **Action de jeu** : `NO_ANNOUNCEMENT` (32), ou `ANNOUNCE + k` (33–36) pour la `k`-ième combinaison de `combinations(main)`. Le masque (`declaration_mask`, `declarable`) contient toujours « pas d'annonce » et chaque combinaison de même force que la meilleure (ARB-03). `bid_schema::step_v2` exige la déclaration avant la première carte du joueur ; son erreur devient `IllegalAction` (enchère, déclaration, ou action qui n'est pas une carte). Les fonctions bas niveau (`apply_play`, `GameState::step`) ignorent la déclaration : solveur, rollouts et IS-DD jouent les cartes sans changement.
+- **Chaque siège déclare**, même sans combinaison : son seul choix est alors « pas d'annonce ». Sinon, celui qui aurait le choix se trahirait en renonçant. Ne rien avoir et renoncer se disent pareil (ARB-15).
+- **Résolution** dans `resolve_trick`, à la fin du premier pli, si au moins un siège a déclaré (un test `[u8; 4] != [0; 4]`) :
+  - une déclaration jamais faite devient « pas d'annonce » ;
+  - une annonce non retenue est réduite à sa nature.
+
+  Après le premier pli, l'état ne contient donc plus que de l'information publique. `retained_announcements()` donne le A du barème, pour ANN-04.
+- **Information cachée** : `masked_view` réduit à leur nature les annonces non résolues des autres sièges (`mask_declarations`). Une recherche qui simule le premier pli depuis une vue masquée laisse ces natures hors de la comparaison. ANN-05 devra leur donner une combinaison compatible avant de simuler.
+- **Boucles** : `game_loop` et l'arène font elles-mêmes la déclaration, par `default_declaration` (meilleure annonce, la première des ex æquo), sans consulter ni informer les joueurs, qui ne savent pas encore lire ces actions. Les bots de la session font de même : nouvelle source de décision `DecisionSource::Rule`, « rule » en Python. C'est la politique de départ que prévoit ANN-05. Le score ignore encore les annonces (ANN-04) : les résultats d'arène ne changent pas.
+- **Session** :
+  - actions `announce` (suite : couleur, longueur, plus haute carte ; carré : rang) et `no_announcement`. `Rank` se sérialise par son code de carte ;
+  - événements privés : `announcement_proposed` à la clôture des enchères, et `player_acted` d'une déclaration ;
+  - événements publics : `announcement_declared`, qui ne donne que la nature, et `announcements_resolved`, qui montre les seules annonces retenues après le premier pli ;
+  - vue : `announcements`. Le siège y voit sa propre annonce en entier, prise dans ses actions, même perdue ;
+  - le filtre des paroles (`bids`) ne garde plus que les enchères, pour ne pas montrer une déclaration ;
+  - tout est additif dans le schéma v1 (§ Versionnage du README).
+- **Tests adaptés** sans changer d'attendu. Sous `house_coinche`, les annonces sont activées par défaut et chaque siège déclare désormais au premier pli. Quatre tests de bots excluent donc ces déclarations des décisions qu'ils attribuent au joueur principal. Le test des belotes TA joue jusqu'à la fin de la donne au lieu de 32 actions. T13 tourne aussi sous `house_coinche`, sur 16 graines, parce que les matchs y finissent plus vite.
+- **Correctif annexe** (commit séparé) : en générale, la vue de session reconstruisait les plis terminés depuis le joueur après le donneur, au lieu du déclarant (ARB-07). Meneur et gagnant étaient faux. `GameState::first_trick_leader` porte désormais la règle, partagée par les enchères et la vue. `cfn.rs` fait la même hypothèse, à reprendre avec X-01.
+- **Benchmark**, en alternance avec l'état sans le champ (trois passes chacun, ns par rollout) :
+  - rollouts sur une donne fixe inchangés : 794–811 avant, 790–845 après ;
+  - donnes complètes environ +3 % : 1221–1227 / 1275–1276 / 1092–1104 avant, contre 1260–1261 / 1310–1311 / 1122–1150 après ;
+  - `legal_bid_mask` inchangé.
+
+  L'écart vient vraisemblablement de la copie de 92 octets au lieu de 88 et de l'initialisation. Il est accepté : le champ tient dans le budget.
 

@@ -442,6 +442,12 @@ fn resolve_trick(state: &mut GameState) {
     state.points[team] += pts;
     state.tricks_won[team] += 1;
 
+    // Annonces (ANN-03) : comparaison à la fin du premier pli. Rien à résoudre si personne
+    // n'a déclaré, dont toujours hors profil à annonces.
+    if trick_idx == 0 && state.declarations != [0; 4] {
+        crate::announce::resolve(state);
+    }
+
     // Check if this is the last trick (8 tricks total)
     let total_tricks = state.tricks_won[0] + state.tricks_won[1];
     if total_tricks == 8 {

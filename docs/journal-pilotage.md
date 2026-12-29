@@ -59,3 +59,21 @@ dans la branche du ticket suivant.
   carrés de même valeur, A > 10 > R > D > V > 9 ; en SA, R > D > V > 9).
 - Imprévu de test : un de mes attendus était faux (en SA, un carré de 9 vaut 100 et bat un cent ;
   la suite à carreau finissait au roi, pas au 10). Corrigé dans le test, pas dans le code.
+- PR #32 : CI verte (« Rust — check & tests » 12 min 34 s, « La roue se construit » 1 min 4 s),
+  fusionnée le 29/12/2026 (7422e35).
+
+### ANN-03 · Phase de déclaration
+- Branche `feat/announcements-declaration`, partie d'ANN-02 avant sa fusion.
+- Tests locaux : moteur 501 réussis / 0 échec / 56 ignorés (corpus compris), session 73, tests
+  Python de la session 8, `house_search` 9, `cargo check --workspace --all-targets` sans erreur.
+- **Règle ajoutée par la politique de repli, à valider par le propriétaire : ARB-15** (la nature
+  déclarée est tierce, cinquante, cent ou carré, sans hauteur ni rang ; « pas d'annonce » commun à
+  qui n'a rien et à qui renonce).
+- Imprévu : bug trouvé en lisant la vue de session. En générale, les plis terminés partaient du
+  joueur après le donneur, au lieu du déclarant. Corrigé dans un commit séparé de la même
+  branche, avec un test ; même hypothèse dans `cfn.rs`, laissée pour X-01.
+- Imprévu de test : le volume de T13 sous `house_coinche` passait sous le seuil de 10 000 mondes,
+  les matchs finissant plus vite ; 16 graines au lieu de 12.
+- `GameState` passe de 88 à 92 octets (benchmark : donnes complètes environ +3 %, rollouts sur une
+  donne fixe inchangés).
+
