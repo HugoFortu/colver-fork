@@ -14,7 +14,7 @@ Les autres historiques ont leur propre fichier :
 
 | Commande | Résultat | Depuis |
 |---|---|---|
-| `cargo test -p colver-core` | 505 passés, 0 échec, 55 ignorés. Les ignorés comprennent un doctest et 2 groupes de fixtures de tes règles (CON-01, CLA-02). Corpus compris. | ANN-05 |
+| `cargo test -p colver-core` | 511 passés, 0 échec, 54 ignorés. Les ignorés comprennent un doctest et 1 groupe de fixtures de tes règles (CLA-02). Corpus compris. | CON-01 |
 | `cargo test -p colver-session` | 73 passés, 0 échec | ANN-03 |
 
 ## Évolution de la baseline de `colver-core`
@@ -48,6 +48,7 @@ Les autres historiques ont leur propre fichier :
 | ANN-03 | 501 | 56 |
 | ANN-04 | 503 | 55 |
 | ANN-05 | 505 | 55 |
+| CON-01 | 511 | 54 |
 
 ## Choix par ticket
 
@@ -150,7 +151,7 @@ Les autres historiques ont leur propre fichier :
 - Une générale coinchée est refusée (`Unsupported`, ARB-10).
 - Fixtures S18 et S19 actives.
 - Le test de SCO-01 qui exigeait le refus de la générale « jusqu'à GEN-02 » exige maintenant le refus de la générale coinchée.
-- La générale en contrée (prime de 350, ARB-06) viendra avec CON-01.
+- La générale en contrée (prime de 350, ARB-06) viendra avec CON-01 (fait, voir plus bas).
 - La recherche lit encore une générale comme chutée : `from_ns_card_points` n'a pas les plis par joueur. À reprendre en GEN-03.
 
 ### GEN-03 · Objectif de recherche pour la générale
@@ -307,4 +308,15 @@ Les autres historiques ont leur propre fichier :
 - **Arène** : `arena paired` accepte `--announcements`. Mesure (`docs/measurements/index.jsonl`, 1 000 donnes appariées, graine 2026, `house_coinche` avec annonces) : P0 devance le secours de +46,6 points par donne, IC 95 % [39,8 ; 53,4], 0 faute ; contrats réussis 79,9 % contre 62,6 %. Témoin sans les annonces dans la recherche, même graine : +43,1 [36,1 ; 50,1]. L'écart va dans le bon sens mais reste dans le bruit.
 - **Benchmark**, en alternance avec ANN-03 (deux passes chacun, ns par rollout) : 835–848 / 1281–1318 / 1343–1358 / 1172–1178, contre 847 / 1323–1329 / 1353–1369 / 1184–1218. Pas de régression.
 - **Tests** : mondes tirés après la révélation d'un carré et d'une suite (trois déterminisations, source uniforme, rejet par `retain_valid`) ; score des mondes résolu, pendant le premier pli, avec une nature sans combinaison, et hors profil.
+
+### CON-01 · Profil `house_contree`
+- `contree_score` dans `engine/scoring.rs`, à côté de `coinche_score` ; `score_deal` ne refuse plus que la classique.
+- Points de plis du preneur augmentés de la prime du dernier pli (ARB-06) quand son camp fait les huit plis, annoncés ou non : +90 (252) sur un capot, +340 (502) sur une générale, c'est-à-dire huit plis d'un même joueur du camp, partenaire compris. Jamais de prime pour la défense, qui marque 162 fixe en chute.
+- Réussite : `P_T + B_T ≥ C` sauf litige 81/81 ; capot (260) : les huit plis au camp ; générale : les huit plis au seul déclarant.
+- Contrat ajouté seulement contré ou surcontré (`M × C`, M = 2 ou 4), en réussite comme en chute. Sans contre : réussite `T = P_T + B_T`, `D = P_D + B_D` ; chute `T = B_T`, `D = 162 + B_D` (S24).
+- Générale annoncée : aucune règle ne la chiffrait en contrée. ARB-16, par la politique de repli : formules d'ARB-06 avec M = 1 (elle ne se contre pas, ARB-10), donc 502 + B_T réussie, 162 + B_D chutée. Conséquence à valider : sans contre, un capot ou une générale annoncés rapportent autant que réalisés sur un contrat à 80.
+- Refusés (`Unsupported`) : annonces, capot à 250, générale contrée, prise classique.
+- Le profil reste fermé : `Profile::implemented` ne change pas, `Ruleset::new` refuse toujours `house_contree`.
+- Recherche : les feuilles d'IS-DD passent par le barème du profil. Approximation connue : `from_ns_card_points` ne voit qu'un capot d'équipe (pas les plis par joueur), donc une générale non annoncée y vaut 252 au lieu de 502. Sans effet sur le score réel.
+- Tests : fixtures S14, S22–S25 actives ; formules et refus en test unitaire ; propriété (aucun score négatif, `made` ⇔ T > B_T) sur plus de 20 000 combinaisons ; 3 000 donnes jouées et marquées, et un joueur IS-DD sur 20 donnes (`house_search`).
 

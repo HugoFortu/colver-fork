@@ -4,7 +4,8 @@
 //!   logique de jeu (`rule_player`, `rollout`, `maxi`) ni par le solveur ; ceux que le solveur
 //!   explore sont vérifiés par une assertion dans sa boucle (active dans ces tests) ;
 //! - un joueur IS-DD complet joue légalement ;
-//! - les mondes tirés par la déterminisation respectent la sous-coupe obligatoire.
+//! - les mondes tirés par la déterminisation respectent la sous-coupe obligatoire ;
+//! - CON-01 : sous `house_contree`, les donnes se jouent et se marquent, IS-DD compris.
 
 use colver_core::agent::isdd::IsDdPlayer;
 use colver_core::agent::{CardPlayer, MatchContext};
@@ -13,7 +14,9 @@ use colver_core::card_beliefs::CardBeliefs;
 use colver_core::determinize::{determinize_greedy, determinize_weighted};
 use colver_core::is_dd::IsDdConfig;
 use colver_core::play::{apply_play, legal_plays, play_deduction};
-use colver_core::ruleset::{LegalityPolicy, RulesetId};
+use colver_core::bidding::GENERALE_VALUE;
+use colver_core::ruleset::{LegalityPolicy, RulesetId, ScoringPolicy};
+use colver_core::scoring::{compute_deal_score, score_deal, DealOutcome};
 use colver_core::state::{Contract, GameState, Phase};
 use colver_core::{maxi, rollout, rule_player, solver};
 use rand::rngs::StdRng;
@@ -392,4 +395,101 @@ fn playgen_worlds_are_refused_under_house_rules() {
     let mine = house_deal(&mut rng);
     assert!(!playgen_supports(&mine));
     assert!(playgen_supports(&GameState { ruleset: RulesetId::UPSTREAM_LEGACY, ..mine }));
+}
+
+// ── CON-01 : house_contree ──
+
+/// `house_contree` avec ses options par défaut (générale, ni annonces ni TA/SA).
+fn house_contree() -> RulesetId {
+    let id = RulesetId::from_raw(20);
+    let rules = id.rules().expect("règles connues");
+    assert_eq!((rules.legality, rules.scoring), (LegalityPolicy::House, ScoringPolicy::Contree));
+    id
+}
+
+/// Une donne de contrée en phase de jeu : contrat en points, capot ou générale, contré ou
+/// non (jamais la générale, ARB-10), preneur et atout tirés au hasard.
+fn contree_deal(rng: &mut StdRng) -> GameState {
+    let mut state = house_deal(rng);
+    state.ruleset = house_contree();
+    let value = match rng.gen_range(0..10) {
+        0 => 25,
+        1 => GENERALE_VALUE,
+        _ => rng.gen_range(8..=16),
+    };
+    let declarer = rng.gen_range(0..4u8);
+    let coinche = if value == GENERALE_VALUE { 0 } else { rng.gen_range(0..3) };
+    state.contract = Contract { trump: rng.gen_range(0..4), value, team: declarer % 2, coinche };
+    state.last_bidder = declarer;
+    state.trick_lead = state.first_trick_leader();
+    state.current_player = state.trick_lead;
+    state
+}
+
+/// Des milliers de donnes de contrée jouées par les joueurs heuristiques puis marquées : le
+/// score de l'état est celui de `score_deal(Contree)`, jamais négatif, et la prime du dernier
+/// pli apparaît sur les huit plis du camp preneur.
+#[test]
+fn contree_deals_are_played_and_scored() {
+    let mut rng = StdRng::seed_from_u64(0xC0_0001);
+    let (mut made, mut fell, mut swept) = (0, 0, 0);
+    for deal in 0..3000 {
+        let mut state = contree_deal(&mut rng);
+        while state.phase == Phase::Playing {
+            let card = if (deal + state.current_player as usize) % 2 == 0 {
+                rule_player::rule_play_action(&state)
+            } else {
+                maxi::maxi_play_action(&state)
+            };
+            assert_ne!(legal_plays(&state) & card_to_bit(card), 0, "donne {deal} : coup illégal");
+            apply_play(&mut state, card);
+        }
+        let b = state.deal_breakdown().expect("contrée marquée");
+        assert_eq!(b, score_deal(ScoringPolicy::Contree, &DealOutcome::from_state(&state)).unwrap());
+        assert_eq!(compute_deal_score(&state).scores, b.credited);
+        assert!(b.credited.iter().all(|&x| x >= 0) && b.credited[0] + b.credited[1] >= 162, "{b:?}");
+        let taker = state.contract.team as usize;
+        if b.made {
+            made += 1;
+        } else {
+            fell += 1;
+            assert_eq!(b.credited[taker], b.belote[taker], "chute : T = B_T");
+        }
+        if b.capot_bonus[taker] > 0 {
+            swept += 1;
+            assert!(b.credited[taker] >= 252, "{b:?}");
+        }
+    }
+    assert!(made > 300 && fell > 300 && swept > 20, "{made} {fell} {swept}");
+}
+
+/// Un joueur IS-DD complet joue des donnes de contrée à chaque siège : ses feuilles passent
+/// par le barème contrée.
+#[test]
+fn an_isdd_player_plays_contree_deals() {
+    let mut rng = StdRng::seed_from_u64(0xC0_0002);
+    for deal in 0..20u64 {
+        let mut state = contree_deal(&mut rng);
+        let config = || IsDdConfig { determinizations: 4, ..IsDdConfig::default() };
+        let mut players: Vec<IsDdPlayer> =
+            (0..4).map(|seat| IsDdPlayer::new(config(), seat, deal * 4 + u64::from(seat))).collect();
+        for p in &mut players {
+            p.init_deal(&state);
+        }
+        let ctx = MatchContext::new(state.dealer);
+        while state.phase == Phase::Playing {
+            let seat = state.current_player as usize;
+            let card = if tricks_done(&state) >= 3 {
+                players[seat].decide(&state, &ctx).expect("IS-DD").action
+            } else {
+                rule_player::rule_play_action(&state)
+            };
+            assert_ne!(legal_plays(&state) & card_to_bit(card), 0, "donne {deal} : coup illégal d'IS-DD");
+            for p in &mut players {
+                p.observe(&state, seat as u8, card);
+            }
+            apply_play(&mut state, card);
+        }
+        state.deal_breakdown().expect("contrée marquée");
+    }
 }

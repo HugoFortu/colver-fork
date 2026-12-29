@@ -315,7 +315,6 @@ fn house_fixtures_gen_02() {
 }
 
 #[test]
-#[ignore = "CON-01 : profil house_contree"]
 fn house_fixtures_con_01() {
     check_owned("CON-01");
 }
@@ -413,7 +412,7 @@ fn legacy_policy_refuses_what_upstream_legacy_does_not_have() {
 #[test]
 fn house_policies_are_not_implemented_yet() {
     let f = house_fixtures().remove(0);
-    for policy in [ScoringPolicy::Contree, ScoringPolicy::Classic] {
+    for policy in [ScoringPolicy::Classic] {
         let err = score_deal(policy, &outcome(&f, 0)).unwrap_err();
         assert!(err.to_string().contains("not implemented"), "{policy:?} : {err}");
     }

@@ -104,3 +104,11 @@ dans la branche du ticket suivant.
   sans décision des joueurs (« déterministe au départ : meilleure annonce », comme le ticket le
   prévoit).
 
+### CON-01 · Profil `house_contree`
+- Branche `feat/contree-scoring`, partie d'ANN-05 (PR #35) avant sa fusion.
+- Imprévu de règle : la générale annoncée en contrée n'était chiffrée nulle part (ARB-06 ne donne
+  que la prime de 350, ARB-07 le barème coinche). Tranché par la politique de repli : ARB-16 au
+  §9 de `house-rules.md`, à faire valider par le propriétaire.
+- Tests locaux : moteur 511 réussis / 0 échec / 54 ignorés (corpus compris), session 73,
+  `cargo check --workspace --all-targets` sans erreur.
+

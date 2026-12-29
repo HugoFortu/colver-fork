@@ -174,7 +174,8 @@ rapporte aucune prime (S10, S11 : base 162), alors qu'un capot réalisé par la 
 
 - **Contrée maison** : score propre (C non ajouté en réussite, capot 260, bonus de dernier pli 100
   et 350 en capot/générale, ARB-06 pour le multiplié). Réutilise enchères et jeu de la carte des
-  autres profils ; ne réutilise pas le barème Colver tel quel.
+  autres profils ; ne réutilise pas le barème Colver tel quel. **Fait (CON-01)** : `contree_score`
+  dans `engine/scoring.rs`, S14 et S22–S25 vertes ; générale annoncée selon ARB-16.
 - **Classique** : absente. Il faut une donne partielle (5 cartes), une carte retournée, deux tours de
   prise (actions `Take`, `Pass`, `ChooseTrump`), une donne complémentaire, et une nouvelle valeur de
   `Phase` (aujourd'hui `Bidding | Playing | Done`). L'état doit garder les 12 cartes restantes et la
